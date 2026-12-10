@@ -39,6 +39,29 @@ export function createSupabaseRoomAdapter(
 
   const notify = () => onPeersChange({ ...peers });
 
+  // 通过 Supabase HTTP 响应头 Date 校准全服权威 UTC 时间（防本地系统时钟不准或篡改）
+  const syncServerClock = async () => {
+    try {
+      const t0 = Date.now();
+      const res = await fetch(`${SUPABASE_URL}/rest/v1/`, {
+        method: 'HEAD',
+        headers: { apikey: SUPABASE_ANON_KEY },
+      });
+      const t1 = Date.now();
+      const dateStr = res.headers.get('date');
+      if (dateStr) {
+        const serverMs = Date.parse(dateStr);
+        if (!Number.isNaN(serverMs)) {
+          // Date 头精确到秒，加上半程 RTT 与 500ms 均值补偿
+          const estimatedNow = serverMs + 500 + Math.round((t1 - t0) / 2);
+          onEvent?.({ type: 'CLOCK_SYNC', id: '__supabase__', payload: { serverNow: estimatedNow } });
+        }
+      }
+    } catch {
+      // 网络受限时退回本机 UTC 时间
+    }
+  };
+
   // 拉取该街区房间的共创地块快照
   const fetchPlotsSnapshot = async () => {
     try {
@@ -84,6 +107,7 @@ export function createSupabaseRoomAdapter(
     .subscribe(async (status: string) => {
       if (status === 'SUBSCRIBED' && !closed) {
         await channel.track({ online_at: Date.now() });
+        syncServerClock();
         fetchPlotsSnapshot();
       }
     });
@@ -110,6 +134,7 @@ export function createSupabaseRoomAdapter(
     sendEvent(type: string, payload: any) {
       if (closed) return;
       if (type === 'SYNC_REQ') {
+        syncServerClock();
         fetchPlotsSnapshot();
         return;
       }
