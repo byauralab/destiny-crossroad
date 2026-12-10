@@ -95,6 +95,9 @@ export const I18N: Record<LangCode, Record<string, string>> = {
     toastGreeted: '已挥手打招呼！', toastGifted: '已赠送红包', toastGotGift: '收到红包', toastGotGreet: '向你挥手打招呼！',
     toastGoalDone: '达成人生目标', toastRebirth: '启程！', toastKoi: '锦鲤显灵！锁血复活 +¥15,000',
     toastNeedInt: '需要心智', toastAlreadyStall: '现金不足或已拥有摊位', toastRent: '房租', toastPassive: '被动',
+    createTitle: '✨ 创建你的十字街市民', createSub: '定制专属 Q 版盲盒外观、性格与人生目标，开启联机人生',
+    randomBtn: '🎲 随机盲盒', namePlaceholder: '输入你的市民昵称...', startCityLife: '🚀 踏入命运十字街',
+    welcomeToast: '欢迎来到命运十字街', pickAspiration: '初始人生愿望',
   },
   en: {
     yearUnit: '', ageUnit: 'y', hp: 'HP', san: 'Mood', ap: 'AP',
@@ -161,6 +164,9 @@ export const I18N: Record<LangCode, Record<string, string>> = {
     toastGreeted: 'Waved hello to', toastGifted: 'Sent gift to', toastGotGift: 'Received gift from', toastGotGreet: 'waved hello to you!',
     toastGoalDone: 'Milestone reached', toastRebirth: 'begins!', toastKoi: 'Lucky Koi! Revived +¥15,000',
     toastNeedInt: 'Requires INT', toastAlreadyStall: 'Need cash or already owned', toastRent: 'Rent', toastPassive: 'Income',
+    createTitle: '✨ Create Your Citizen', createSub: 'Customize your Chibi Vinyl-Toy look, personality & dream to enter the city',
+    randomBtn: '🎲 Randomize', namePlaceholder: 'Enter your citizen name...', startCityLife: '🚀 Enter Destiny Crossroad',
+    welcomeToast: 'Welcome to Destiny Crossroad', pickAspiration: 'Starting Aspiration',
   },
   ja: {
     yearUnit: '年', ageUnit: '歳', hp: '健康', san: '気分', ap: '行動',
@@ -227,6 +233,9 @@ export const I18N: Record<LangCode, Record<string, string>> = {
     toastGreeted: '手を振って挨拶しました', toastGifted: 'プレゼントを送りました', toastGotGift: 'からプレゼントを受領', toastGotGreet: 'が手を振っています！',
     toastGoalDone: '人生目標を達成', toastRebirth: 'スタート！', toastKoi: '錦鯉の奇跡！復活 +¥15,000',
     toastNeedInt: '必要知力', toastAlreadyStall: '現金不足または所有済', toastRent: '家賃', toastPassive: '配当',
+    createTitle: '✨ マイ市民を作成', createSub: 'ちびフィギュアの見た目・性格・目標をカスタマイズして街へ出発！',
+    randomBtn: '🎲 ランダム', namePlaceholder: 'ニックネームを入力...', startCityLife: '🚀 運命の十字街へ出発',
+    welcomeToast: '運命の十字街へようこそ', pickAspiration: '初期の人生目標',
   },
   ko: {
     yearUnit: '년', ageUnit: '세', hp: '건강', san: '기분', ap: '행동',
@@ -293,7 +302,17 @@ export const I18N: Record<LangCode, Record<string, string>> = {
     toastGreeted: '손을 흔들어 인사했습니다', toastGifted: '선물을 보냈습니다', toastGotGift: '님에게 선물 수령', toastGotGreet: '님이 손을 흔듭니다!',
     toastGoalDone: '인생 목표 달성', toastRebirth: '시작!', toastKoi: '비단잉어의 기적! 부활 +¥15,000',
     toastNeedInt: '필요 지능', toastAlreadyStall: '현금 부족 또는 이미 보유중', toastRent: '임대료', toastPassive: '배당',
+    createTitle: '✨ 나만의 시민 만들기', createSub: '치비 피규어 외형, 성격, 인생 목표를 설정하고 도시에 입장하세요',
+    randomBtn: '🎲 랜덤 뽑기', namePlaceholder: '시민 닉네임 입력...', startCityLife: '🚀 운명의 십자가로 입장',
+    welcomeToast: '운명의 십자가에 오신 것을 환영합니다', pickAspiration: '초기 인생 목표',
   },
+};
+
+export const RANDOM_NAMES: Record<LangCode, string[]> = {
+  zh: ['陆星辰', '林浅夏', '苏念安', '陈知行', '顾小满', '周予安', '沈清欢', '许嘉言', '唐栀子', '叶微凉'],
+  en: ['Alex', 'Mina', 'Leo', 'Chloe', 'Noah', 'Luna', 'Ethan', 'Maya', 'Kai', 'Zoe'],
+  ja: ['ハルト', 'ユイ', 'ソラ', 'レン', 'ミオ', 'アオイ', 'ヒナタ', 'リク', 'コハル', 'ユウト'],
+  ko: ['민준', '서연', '지호', '하윤', '도윤', '지우', '시우', '수아', '예준', '채원'],
 };
 
 // 实体名称多语言字典（建筑、项目、事件、性格、目标、服装、发型、配饰、住房）

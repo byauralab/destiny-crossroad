@@ -16,7 +16,7 @@
  */
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import * as THREE from 'three';
-import { LANGUAGES, REGIONS, QUICK_PHRASES, I18N, detectLang, resolveChatDisplay, trEntity } from './i18n';
+import { LANGUAGES, REGIONS, QUICK_PHRASES, I18N, RANDOM_NAMES, detectLang, resolveChatDisplay, trEntity } from './i18n';
 import { createSupabaseRoomAdapter, isSupabaseConfigured } from './services/supabaseNet';
 
 // ============================================================================
@@ -2789,16 +2789,28 @@ export default function App() {
     BIOMED: { name: '基因医疗', short: 'BIOM', price: 65.0, lastChange: 0.08 },
   });
 
-  // ---------------- 玩家跨世档案（持久化，未来直接同步到联机服务器） ----------------
-  const [profile, setProfile] = useState(() =>
-    storage.load('dc_v2_profile', {
-      name: '林小满',
-      look: { skinTone: SKIN_TONES[0], hairColor: HAIR_COLORS[0], hairStyle: 'short' },
-      personalities: ['P_AMBITIOUS', 'P_CHEERFUL'], // 最多选 2 个性格
+  // ---------------- 玩家跨世档案（首次入城自动弹出角色创建，避免千人一面） ----------------
+  const [needsOnboarding, setNeedsOnboarding] = useState(() => !storage.load('dc_v2_onboarded', false));
+  const [profile, setProfile] = useState(() => {
+    const saved = storage.load('dc_v2_profile', null);
+    if (saved) return saved;
+    const initLang = storage.load('dc_v2_lang', detectLang());
+    const names = RANDOM_NAMES[initLang] || RANDOM_NAMES.en;
+    const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
+    return {
+      name: pick(names),
+      look: {
+        skinTone: pick(SKIN_TONES),
+        hairColor: pick(HAIR_COLORS),
+        hairStyle: pick(HAIR_STYLES).id,
+        topColor: pick(TOP_COLORS),
+        accessory: pick(ACCESSORIES).id,
+      },
+      personalities: ['P_AMBITIOUS', 'P_CHEERFUL'],
       aspirationId: 'A_WEALTH',
-      bio: '初来乍到，先挣他一个小目标。',
-    })
-  );
+      bio: '',
+    };
+  });
 
   const [soulAccount, setSoulAccount] = useState(() =>
     storage.load('dc_v2_soul', {
@@ -3490,7 +3502,7 @@ export default function App() {
       ? { icon: '🌇', label: t.phaseDusk, pill: 'bg-orange-500/25 text-orange-200 border-orange-400/40', bar: 'bg-orange-400' }
       : { icon: '🌙', label: t.phaseNight, pill: isTradeLocked ? 'bg-rose-500/35 text-rose-100 border-rose-400/70 animate-pulse' : 'bg-indigo-500/30 text-amber-200 border-amber-400/50 animate-pulse', bar: isTradeLocked ? 'bg-rose-500' : 'bg-amber-400' };
 
-  const uiBlocked = !!(activeBuilding || selectedNpc || selectedTomb || selectedPlotId || selectedRemote || drawer || player.status === 'DEAD');
+  const uiBlocked = !!(needsOnboarding || activeBuilding || selectedNpc || selectedTomb || selectedPlotId || selectedRemote || drawer || player.status === 'DEAD');
   const peerList = Object.values(remotePeers);
   const currentNearObj = nearbyBuilding ? BUILDINGS_LIST.find((b) => b.id === nearbyBuilding) : null;
 
@@ -4463,6 +4475,228 @@ export default function App() {
             </button>
           </div>
         </ModalShell>
+      )}
+
+      {/* ==================== 首次入城 · 专属初始角色创建大厅 ==================== */}
+      {needsOnboarding && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 backdrop-blur-md p-4">
+          <div className="w-full max-w-3xl max-h-[90vh] overflow-y-auto rounded-3xl bg-slate-900/95 border border-white/15 shadow-2xl p-6 text-slate-100">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-4 border-b border-white/10">
+              <div>
+                <h2 className="text-lg font-bold text-white">{t.createTitle}</h2>
+                <p className="text-xs text-slate-400 mt-0.5">{t.createSub}</p>
+              </div>
+              <div className="flex gap-1">
+                {LANGUAGES.map((l) => (
+                  <button
+                    key={l.code}
+                    onClick={() => {
+                      setLang(l.code);
+                      const pool = RANDOM_NAMES[l.code] || RANDOM_NAMES.en;
+                      setProfile((p) => ({ ...p, name: pool[Math.floor(Math.random() * pool.length)] }));
+                    }}
+                    className={`px-2.5 py-1 rounded-full text-[11px] font-semibold cursor-pointer transition ${
+                      lang === l.code ? 'bg-sky-500 text-slate-950' : 'bg-white/10 text-slate-300 hover:bg-white/20'
+                    }`}
+                  >
+                    {l.flag} {l.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="grid md:grid-cols-5 gap-5 mt-5">
+              {/* 左侧 3D Q版盲盒实时预览 */}
+              <div className="md:col-span-2 flex flex-col items-center justify-between rounded-2xl bg-gradient-to-b from-amber-50/15 to-slate-950/80 border border-white/10 p-3">
+                <AvatarShowcase
+                  look={profile.look}
+                  skinId={soulAccount.equippedSkin}
+                  vfxId={soulAccount.equippedVfx}
+                  halo={false}
+                  className="w-full h-60"
+                />
+                <button
+                  onClick={() => {
+                    const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
+                    const names = RANDOM_NAMES[lang] || RANDOM_NAMES.en;
+                    setProfile((p) => ({
+                      ...p,
+                      name: pick(names),
+                      look: {
+                        skinTone: pick(SKIN_TONES),
+                        hairColor: pick(HAIR_COLORS),
+                        hairStyle: pick(HAIR_STYLES).id,
+                        topColor: pick(TOP_COLORS),
+                        accessory: pick(ACCESSORIES).id,
+                      },
+                    }));
+                  }}
+                  className="w-full mt-2 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-semibold text-white cursor-pointer transition"
+                >
+                  {t.randomBtn}
+                </button>
+              </div>
+
+              {/* 右侧 昵称 / 外观 / 性格 / 愿望 */}
+              <div className="md:col-span-3 space-y-4">
+                <div>
+                  <label className="text-xs text-slate-400 block mb-1">{t.citizenName}</label>
+                  <div className="flex gap-2">
+                    <input
+                      value={profile.name}
+                      onChange={(e) => setProfile((p) => ({ ...p, name: e.target.value.slice(0, 12) }))}
+                      placeholder={t.namePlaceholder}
+                      className="flex-1 px-3 py-2 rounded-xl bg-slate-950 border border-white/15 text-sm text-white focus:outline-none focus:border-sky-400"
+                    />
+                    <button
+                      onClick={() => {
+                        const names = RANDOM_NAMES[lang] || RANDOM_NAMES.en;
+                        setProfile((p) => ({ ...p, name: names[Math.floor(Math.random() * names.length)] }));
+                      }}
+                      className="px-3 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-xs cursor-pointer"
+                      title={t.randomBtn}
+                    >
+                      🎲
+                    </button>
+                  </div>
+                </div>
+
+                {/* 肤色 / 发色 / 上衣 / 发型 / 配饰 */}
+                <div className="p-3 rounded-2xl bg-white/5 border border-white/10 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] text-slate-400">{t.skinTone}</span>
+                    <div className="flex gap-1.5">
+                      {SKIN_TONES.map((c) => (
+                        <button
+                          key={c}
+                          onClick={() => setProfile((p) => ({ ...p, look: { ...p.look, skinTone: c } }))}
+                          className={`w-5 h-5 rounded-full border-2 cursor-pointer ${profile.look.skinTone === c ? 'border-white scale-110' : 'border-transparent'}`}
+                          style={{ backgroundColor: c }}
+                        />
+                      ))}
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] text-slate-400">{t.hairColor}</span>
+                    <div className="flex gap-1.5">
+                      {HAIR_COLORS.map((c) => (
+                        <button
+                          key={c}
+                          onClick={() => setProfile((p) => ({ ...p, look: { ...p.look, hairColor: c } }))}
+                          className={`w-4 h-4 rounded-full border-2 cursor-pointer ${profile.look.hairColor === c ? 'border-white scale-110' : 'border-transparent'}`}
+                          style={{ backgroundColor: c }}
+                        />
+                      ))}
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] text-slate-400">{t.topColor}</span>
+                    <div className="flex gap-1.5">
+                      {TOP_COLORS.map((c) => (
+                        <button
+                          key={c}
+                          onClick={() => setProfile((p) => ({ ...p, look: { ...p.look, topColor: c } }))}
+                          className={`w-4 h-4 rounded-full border-2 cursor-pointer ${(profile.look.topColor || '#0ea5e9') === c ? 'border-white scale-110' : 'border-transparent'}`}
+                          style={{ backgroundColor: c }}
+                        />
+                      ))}
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] text-slate-400 shrink-0">{t.hairStyle}</span>
+                    <div className="flex flex-wrap justify-end gap-1">
+                      {HAIR_STYLES.map((hs) => (
+                        <button
+                          key={hs.id}
+                          onClick={() => setProfile((p) => ({ ...p, look: { ...p.look, hairStyle: hs.id } }))}
+                          className={`px-2 py-0.5 rounded-lg text-[11px] cursor-pointer ${profile.look.hairStyle === hs.id ? 'bg-sky-500 text-slate-950 font-bold' : 'bg-white/10 text-slate-300'}`}
+                        >
+                          {trEntity(hs.id, lang, hs.name)}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] text-slate-400 shrink-0">{t.accessory}</span>
+                    <div className="flex flex-wrap justify-end gap-1">
+                      {ACCESSORIES.map((ac) => (
+                        <button
+                          key={ac.id}
+                          onClick={() => setProfile((p) => ({ ...p, look: { ...p.look, accessory: ac.id } }))}
+                          className={`px-2 py-0.5 rounded-lg text-[11px] cursor-pointer ${(profile.look.accessory || 'none') === ac.id ? 'bg-amber-400 text-slate-950 font-bold' : 'bg-white/10 text-slate-300'}`}
+                        >
+                          {trEntity(ac.id, lang, ac.name)}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                {/* 初始性格 (选2项) */}
+                <div>
+                  <div className="flex items-center justify-between text-xs mb-1.5">
+                    <span className="text-slate-300 font-semibold">{t.personalityTitle}</span>
+                    <span className="text-slate-400 text-[11px]">{profile.personalities.length}/2</span>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {PERSONALITY_CONFIG.map((p) => {
+                      const active = profile.personalities.includes(p.id);
+                      return (
+                        <button
+                          key={p.id}
+                          onClick={() => {
+                            setProfile((prev) => {
+                              const has = prev.personalities.includes(p.id);
+                              if (has) return { ...prev, personalities: prev.personalities.filter((id) => id !== p.id) };
+                              if (prev.personalities.length >= 2) return { ...prev, personalities: [prev.personalities[1], p.id] };
+                              return { ...prev, personalities: [...prev.personalities, p.id] };
+                            });
+                          }}
+                          className={`px-2.5 py-1 rounded-xl text-[11px] border cursor-pointer transition ${
+                            active ? 'bg-sky-500/25 border-sky-400 text-white font-semibold' : 'bg-white/5 border-white/10 text-slate-300 hover:bg-white/10'
+                          }`}
+                        >
+                          {p.icon} {trEntity(p.id, lang, p.name)}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* 初始人生愿望 */}
+                <div>
+                  <div className="text-xs text-slate-300 font-semibold mb-1.5">{t.pickAspiration}</div>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                    {ASPIRATIONS_CONFIG.map((a) => (
+                      <button
+                        key={a.id}
+                        onClick={() => setProfile((prev) => ({ ...prev, aspirationId: a.id }))}
+                        className={`px-2 py-1.5 rounded-xl text-[11px] border cursor-pointer transition text-center ${
+                          profile.aspirationId === a.id ? 'bg-amber-500/25 border-amber-400 text-white font-semibold' : 'bg-white/5 border-white/10 text-slate-300 hover:bg-white/10'
+                        }`}
+                      >
+                        {a.icon} {trEntity(a.id, lang, a.name)}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <button
+              onClick={() => {
+                const finalName = profile.name.trim() || (RANDOM_NAMES[lang] || RANDOM_NAMES.en)[0];
+                setProfile((p) => ({ ...p, name: finalName }));
+                storage.save('dc_v2_onboarded', true);
+                setNeedsOnboarding(false);
+                pushToast(`🎉 ${t.welcomeToast}, ${finalName}!`, 'good');
+              }}
+              className="mt-5 w-full py-3 rounded-2xl bg-gradient-to-r from-sky-500 to-indigo-500 hover:from-sky-400 hover:to-indigo-400 text-white font-bold text-sm cursor-pointer shadow-lg transition"
+            >
+              {t.startCityLife}
+            </button>
+          </div>
+        </div>
       )}
 
       {/* ==================== 轮回转生大厅 ==================== */}
