@@ -225,6 +225,36 @@ const WORLD_EVENTS_POOL = [
   },
 ];
 
+const BASE_STOCKS = {
+  TECH_AI: { name: '硅基科技', short: 'TECH', base: 100.0 },
+  REAL_ESTATE: { name: '云顶地产', short: 'REAL', base: 80.0 },
+  CONSUMER: { name: '夜市消费', short: 'CONS', base: 45.0 },
+  BIOMED: { name: '基因医疗', short: 'BIOM', base: 65.0 },
+};
+
+// 基于世界周期 cycleIdx 确定性推算全服统一股价（任何人随时进退房，看到的广场大屏和交易所股价 100% 一致）
+function computeSyncedStocks(cycleIdx) {
+  const windowLen = 24;
+  const start = Math.max(0, cycleIdx - windowLen);
+  const out = {};
+  Object.entries(BASE_STOCKS).forEach(([k, info], ki) => {
+    let price = info.base;
+    let lastChange = 0.05;
+    for (let c = start; c <= cycleIdx; c++) {
+      const ev = WORLD_EVENTS_POOL[(2046 + (c % 200)) % WORLD_EVENTS_POOL.length];
+      const shock = ev.stockShock[k] || 0;
+      const h = Math.sin(c * 12.9898 + (ki + 1) * 78.233) * 43758.5453;
+      const frac = h - Math.floor(h);
+      const noise = (frac - 0.49) * 0.16;
+      const rate = clamp(shock * 0.52 + noise, -0.35, 0.48);
+      price = clamp(Number((price * (1 + rate)).toFixed(1)), 12, 680);
+      lastChange = rate;
+    }
+    out[k] = { name: info.name, short: info.short, price, lastChange };
+  });
+  return out;
+}
+
 const HOUSING_TIERS = [
   { id: 'basement', name: '地下室', rent: 1200, buyPrice: 0, hpRegen: -2, sanRegen: -4, desc: '阴暗潮湿，每年 -2 HP / -4 SAN' },
   { id: 'studio', name: '胶囊公寓', rent: 3200, buyPrice: 85000, hpRegen: 3, sanRegen: 4, desc: '干净温馨，每年 +3 HP / +4 SAN' },
@@ -2768,7 +2798,11 @@ const ModalShell = ({ title, subtitle, onClose, maxWidth = 'max-w-lg', children 
 // ============================================================================
 
 export default function App() {
-  const selfIdRef = useRef(uid());
+  const selfIdRef = useRef(storage.load('dc_v2_self_id', '') || (() => {
+    const id = uid();
+    storage.save('dc_v2_self_id', id);
+    return id;
+  })());
 
   // ---------------- 全服同步 90 秒世界时钟 ----------------
   const clockOffsetRef = useRef(0);
@@ -2782,12 +2816,7 @@ export default function App() {
   const [eventIdx, setEventIdx] = useState(initClock.worldYear % WORLD_EVENTS_POOL.length);
   const activeEvent = WORLD_EVENTS_POOL[eventIdx];
 
-  const [stocks, setStocks] = useState({
-    TECH_AI: { name: '硅基科技', short: 'TECH', price: 100.0, lastChange: 0.15 },
-    REAL_ESTATE: { name: '云顶地产', short: 'REAL', price: 80.0, lastChange: 0.04 },
-    CONSUMER: { name: '夜市消费', short: 'CONS', price: 45.0, lastChange: -0.05 },
-    BIOMED: { name: '基因医疗', short: 'BIOM', price: 65.0, lastChange: 0.08 },
-  });
+  const [stocks, setStocks] = useState(() => computeSyncedStocks(initClock.cycleIdx));
 
   // ---------------- 玩家跨世档案（首次入城自动弹出角色创建，避免千人一面） ----------------
   const [needsOnboarding, setNeedsOnboarding] = useState(() => !storage.load('dc_v2_onboarded', false));
@@ -2828,31 +2857,34 @@ export default function App() {
   useEffect(() => { storage.save('dc_v2_profile', profile); }, [profile]);
   useEffect(() => { storage.save('dc_v2_soul', soulAccount); }, [soulAccount]);
 
-  // ---------------- 本世肉身状态 ----------------
-  const [player, setPlayer] = useState({
-    status: 'ALIVE',
-    age: 18,
-    hp: 92,
-    san: 88,
-    maxSan: 100,
-    ap: 12,
-    maxAp: 12,
-    cash: 15000,
-    peakNetWorth: 15000,
-    stats: { PHY: 35, INT: 40, CHA: 30, FIN: 30, LUK: 30 },
-    traits: ['T04', 'T20'],
-    equippedHeirloom: null,
-    housing: 'basement',
-    ownsHousing: false,
-    ownsNightStall: false,
-    deathImmuneUsed: false,
-    portfolio: { TECH_AI: 0, REAL_ESTATE: 0, CONSUMER: 0, BIOMED: 0 },
-    partnerId: null,
-    completedGoals: [],
-    counters: { startupWins: 0, contracts: 0, flowers: 0 },
-    achievements: ['初入十字街'],
-    causeOfDeath: '',
-  });
+  // ---------------- 本世肉身状态（自动存档：离线期间个人年龄冻结不老死，重新上线无缝续玩） ----------------
+  const [player, setPlayer] = useState(() =>
+    storage.load('dc_v2_player', {
+      status: 'ALIVE',
+      age: 18,
+      hp: 92,
+      san: 88,
+      maxSan: 100,
+      ap: 12,
+      maxAp: 12,
+      cash: 15000,
+      peakNetWorth: 15000,
+      stats: { PHY: 35, INT: 40, CHA: 30, FIN: 30, LUK: 30 },
+      traits: ['T04', 'T20'],
+      equippedHeirloom: null,
+      housing: 'basement',
+      ownsHousing: false,
+      ownsNightStall: false,
+      deathImmuneUsed: false,
+      portfolio: { TECH_AI: 0, REAL_ESTATE: 0, CONSUMER: 0, BIOMED: 0 },
+      partnerId: null,
+      completedGoals: [],
+      counters: { startupWins: 0, contracts: 0, flowers: 0 },
+      achievements: ['gen_1'],
+      causeOfDeath: '',
+    })
+  );
+  useEffect(() => { storage.save('dc_v2_player', player); }, [player]);
 
   // ---------------- 市民与墓碑 ----------------
   const [npcs, setNpcs] = useState([
@@ -2862,21 +2894,34 @@ export default function App() {
     { id: 'npc_4', name: '冥灯散户', age: 34, roleTag: '股海常客', color: '#ec4899', contractOffer: null, isWanted: false },
   ]);
 
-  const [tombstones, setTombstones] = useState([
-    { id: 'tomb_1', name: '杠杆战神阿强', age: 27, cause: '三倍杠杆做多地产爆仓', epitaph: '天台风很大，下辈子只存定期！', flowers: 14, spits: 5 },
-    { id: 'tomb_2', name: '996卷王李姐', age: 38, cause: '连续透支加班猝死', epitaph: '老板画的饼，终究没能咽下去……', flowers: 32, spits: 1 },
-    { id: 'tomb_3', name: '前世老赖赵总', age: 51, cause: '极寒暴雪中未及时就医', epitaph: '我有钱没花完啊！！！', flowers: 2, spits: 29 },
-  ]);
+  const [tombstones, setTombstones] = useState(() =>
+    storage.load('dc_v2_tombs', [
+      { id: 'tomb_1', name: '杠杆战神阿强', age: 27, cause: '三倍杠杆做多地产爆仓', epitaph: '天台风很大，下辈子只存定期！', flowers: 14, spits: 5 },
+      { id: 'tomb_2', name: '996卷王李姐', age: 38, cause: '连续透支加班猝死', epitaph: '老板画的饼，终究没能咽下去……', flowers: 32, spits: 1 },
+      { id: 'tomb_3', name: '前世老赖赵总', age: 51, cause: '极寒暴雪中未及时就医', epitaph: '我有钱没花完啊！！！', flowers: 2, spits: 29 },
+    ])
+  );
+  useEffect(() => { storage.save('dc_v2_tombs', tombstones); }, [tombstones]);
 
-  // ---------------- 界面与共创城市状态（极简：一次只开一个面板） ----------------
-  const playerPosRef = useRef({ ...PLAYER_START, ry: 0 });
+  // ---------------- 界面与共创城市状态（含街区站位自动记忆） ----------------
+  const playerPosRef = useRef(storage.load('dc_v2_pos', { ...PLAYER_START, ry: 0 }));
+  useEffect(() => {
+    const savePos = () => storage.save('dc_v2_pos', playerPosRef.current);
+    const posTimer = setInterval(savePos, 3000);
+    window.addEventListener('beforeunload', savePos);
+    return () => {
+      clearInterval(posTimer);
+      window.removeEventListener('beforeunload', savePos);
+    };
+  }, []);
   const teleportRef = useRef(null);
   const remotePlayersRef = useRef({});
   const netAdapterRef = useRef(null);
   const [remotePeers, setRemotePeers] = useState({});
   const [lang, setLang] = useState(() => storage.load('dc_v2_lang', detectLang()));
   const [region, setRegion] = useState(() => storage.load('dc_v2_region', 'global'));
-  const [roomName, setRoomName] = useState('global-01');
+  const [roomName, setRoomName] = useState(() => storage.load('dc_v2_room', 'global-01'));
+  useEffect(() => { storage.save('dc_v2_room', roomName); }, [roomName]);
   const [onlineEnabled, setOnlineEnabled] = useState(true);
   useEffect(() => { storage.save('dc_v2_lang', lang); }, [lang]);
   useEffect(() => { storage.save('dc_v2_region', region); }, [region]);
@@ -2986,6 +3031,13 @@ export default function App() {
       (msg) => {
         if (msg.type === 'CLOCK_SYNC' && typeof msg.payload?.serverNow === 'number') {
           clockOffsetRef.current = msg.payload.serverNow - Date.now();
+          const ck = getWorldClockState(Date.now(), clockOffsetRef.current);
+          lastSyncedCycleRef.current = ck.cycleIdx;
+          lastPhaseRef.current = ck.phase;
+          setWorldYear(ck.worldYear);
+          setTurnSeconds(Math.max(1, Math.ceil(ck.remaining)));
+          setEventIdx(ck.worldYear % WORLD_EVENTS_POOL.length);
+          setStocks(computeSyncedStocks(ck.cycleIdx));
         } else if (msg.type === 'PLOT_UPDATE' && msg.payload?.plotId) {
           setCityPlots((prev) => ({ ...prev, [msg.payload.plotId]: msg.payload.data }));
           if (msg.payload.notice) pushToast(msg.payload.notice, 'good');
@@ -3068,21 +3120,27 @@ export default function App() {
   }, [nearbyBuilding, player.status]);
 
   // ---------------- 年度结算 ----------------
-  const executeYearSettlement = useCallback(() => {
+  const executeYearSettlement = useCallback((syncedCycleIdx = null) => {
     if (player.status !== 'ALIVE') return;
-    setWorldYear((y) => y + 1);
-
-    setStocks((prev) => {
-      const next = { ...prev };
-      Object.keys(next).forEach((k) => {
-        const shock = activeEvent.stockShock[k] || 0;
-        const noise = (Math.random() - 0.48) * 0.16;
-        const curse = player.traits.includes('T16') && player.portfolio[k] >= 50 ? 0.18 : 0;
-        const rate = clamp(shock * 0.55 + noise - curse, -0.45, 0.65);
-        next[k] = { ...next[k], price: Math.max(5, Number((next[k].price * (1 + rate)).toFixed(1))), lastChange: rate };
+    if (syncedCycleIdx !== null) {
+      setStocks(computeSyncedStocks(syncedCycleIdx));
+    } else {
+      setWorldYear((y) => y + 1);
+      setStocks((prev) => {
+        const next = { ...prev };
+        Object.keys(next).forEach((k) => {
+          const shock = activeEvent.stockShock[k] || 0;
+          const noise = (Math.random() - 0.48) * 0.16;
+          const curse = player.traits.includes('T16') && player.portfolio[k] >= 50 ? 0.18 : 0;
+          const rate = clamp(shock * 0.55 + noise - curse, -0.45, 0.65);
+          next[k] = { ...next[k], price: Math.max(5, Number((next[k].price * (1 + rate)).toFixed(1))), lastChange: rate };
+        });
+        return next;
       });
-      return next;
-    });
+    }
+
+    // 首次建角界面停留期间不扣房租不涨岁数，建完角色再正式开始人生结算
+    if (needsOnboarding) return;
 
     setPlayer((prev) => {
       if (prev.status !== 'ALIVE') return prev;
@@ -3133,7 +3191,7 @@ export default function App() {
       pushToast(`${nextAge}${t.ageUnit} · ${t.toastPassive} +¥${fmt(passive)} · ${t.toastRent} -¥${fmt(rentCost)}`);
       return { ...prev, age: nextAge, hp: nextHp, san: nextSan, cash: nextCash, ap: nextMaxAp, maxAp: nextMaxAp };
     });
-  }, [player.status, player.traits, player.portfolio, activeEvent, hasPersonality, pushToast, t.toastKoi, t.ageUnit, t.toastPassive, t.toastRent]);
+  }, [player.status, player.traits, player.portfolio, activeEvent, hasPersonality, needsOnboarding, pushToast, t.toastKoi, t.ageUnit, t.toastPassive, t.toastRent]);
 
   // 当前回合阶段与最后 5 秒高风险交易锁
   const turnElapsed = TURN_DURATION_SEC - turnSeconds;
@@ -3143,6 +3201,14 @@ export default function App() {
   useEffect(() => {
     if (player.status !== 'ALIVE') return;
     if (onlineEnabled) {
+      // 切回联机时先把基线对齐到当前周期，避免把离线跨越的周期误判为当场结算
+      const bootCk = getWorldClockState(Date.now(), clockOffsetRef.current);
+      lastSyncedCycleRef.current = bootCk.cycleIdx;
+      lastPhaseRef.current = bootCk.phase;
+      setWorldYear(bootCk.worldYear);
+      setEventIdx(bootCk.worldYear % WORLD_EVENTS_POOL.length);
+      setStocks(computeSyncedStocks(bootCk.cycleIdx));
+
       // 联机模式：全服统一 UTC 90秒时钟，锁定 1× 流速
       const timer = setInterval(() => {
         const ck = getWorldClockState(Date.now(), clockOffsetRef.current);
@@ -3151,15 +3217,17 @@ export default function App() {
 
         if (ck.phase !== lastPhaseRef.current) {
           lastPhaseRef.current = ck.phase;
-          if (ck.phase === 'dusk') pushToast(t.duskHint, 'warn');
-          else if (ck.phase === 'night') pushToast(t.nightHint, 'warn');
+          if (!needsOnboarding) {
+            if (ck.phase === 'dusk') pushToast(t.duskHint, 'warn');
+            else if (ck.phase === 'night') pushToast(t.nightHint, 'warn');
+          }
         }
 
         if (ck.cycleIdx !== lastSyncedCycleRef.current) {
           lastSyncedCycleRef.current = ck.cycleIdx;
           const nextEvIdx = ck.worldYear % WORLD_EVENTS_POOL.length;
           setEventIdx(nextEvIdx);
-          executeYearSettlement();
+          executeYearSettlement(ck.cycleIdx);
         }
       }, 250);
       return () => clearInterval(timer);
@@ -3581,7 +3649,7 @@ export default function App() {
                 {speed}x
               </button>
               <button
-                onClick={executeYearSettlement}
+                onClick={() => executeYearSettlement(null)}
                 className="p-1 rounded-full hover:bg-white/10 text-slate-300 cursor-pointer"
                 title="+1 Year"
               >
@@ -4196,16 +4264,18 @@ export default function App() {
             <div className="p-2.5 rounded-xl bg-white/5"><div className="text-slate-400">{t.foodMult}</div><div className="font-mono font-bold text-white mt-0.5">{activeEvent.buildingMod.foodMult}x</div></div>
             <div className="p-2.5 rounded-xl bg-white/5"><div className="text-slate-400">{t.rentMult}</div><div className="font-mono font-bold text-white mt-0.5">{activeEvent.buildingMod.rentMult}x</div></div>
           </div>
-          <button
-            onClick={() => {
-              const next = (eventIdx + 1) % WORLD_EVENTS_POOL.length;
-              setEventIdx(next);
-              pushToast(`${WORLD_EVENTS_POOL[next].icon} ${trEntity(WORLD_EVENTS_POOL[next].eventId, lang, WORLD_EVENTS_POOL[next].headline)}`);
-            }}
-            className="mt-5 w-full py-2.5 rounded-2xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-bold text-xs cursor-pointer"
-          >
-            {t.nextEventBtn}
-          </button>
+          {!onlineEnabled && (
+            <button
+              onClick={() => {
+                const next = (eventIdx + 1) % WORLD_EVENTS_POOL.length;
+                setEventIdx(next);
+                pushToast(`${WORLD_EVENTS_POOL[next].icon} ${trEntity(WORLD_EVENTS_POOL[next].eventId, lang, WORLD_EVENTS_POOL[next].headline)}`);
+              }}
+              className="mt-5 w-full py-2.5 rounded-2xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-bold text-xs cursor-pointer"
+            >
+              {t.nextEventBtn}
+            </button>
+          )}
         </ModalShell>
       )}
 
