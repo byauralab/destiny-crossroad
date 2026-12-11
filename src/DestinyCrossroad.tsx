@@ -2848,8 +2848,23 @@ function createNetworkAdapter(roomName, selfId, onPeersChange, onEvent, wsBaseUr
 // 7. 紧凑小地图组件 (2D Canvas，实时显示玩家、6大建筑、联机好友)
 // ============================================================================
 
-const MiniMap = ({ playerPosRef, remotePlayersRef, onClickMap, onTeleport, mapLabel = '地图' }) => {
+const MiniMap = ({
+  playerPosRef,
+  remotePlayersRef,
+  cityPlots = {},
+  buildingUpgrades = {},
+  lang = 'zh',
+  ui = {},
+  onClickMap,
+  onTeleport,
+  mapLabel = '地图',
+}) => {
   const canvasRef = useRef(null);
+  const [hoverSpot, setHoverSpot] = useState(null);
+  const cityPlotsRefLocal = useRef(cityPlots);
+  cityPlotsRefLocal.current = cityPlots;
+  const bldUpgRefLocal = useRef(buildingUpgrades);
+  bldUpgRefLocal.current = buildingUpgrades;
 
   useEffect(() => {
     let raf;
@@ -2882,14 +2897,31 @@ const MiniMap = ({ playerPosRef, remotePlayersRef, onClickMap, onTeleport, mapLa
         }
       }
 
+      // 已建共创地块标记点
+      const plotsMap = cityPlotsRefLocal.current || {};
+      CITY_PLOTS.forEach((pl) => {
+        if (!plotsMap[pl.id]) return;
+        ctx.fillStyle = '#fbbf24';
+        ctx.fillRect(toX(pl.pos[0]) - 2.5, toY(pl.pos[1]) - 2.5, 5, 5);
+      });
+
       // 功能建筑标记点
+      const upgs = bldUpgRefLocal.current || {};
       BUILDINGS_LIST.forEach((b) => {
+        const bx = toX(b.center[0]), by = toY(b.center[1]);
+        if (upgs[b.id]) {
+          ctx.strokeStyle = '#fde047';
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.arc(bx, by, 6.2, 0, Math.PI * 2);
+          ctx.stroke();
+        }
         ctx.fillStyle = b.color;
         ctx.beginPath();
-        ctx.arc(toX(b.center[0]), toY(b.center[1]), 4.2, 0, Math.PI * 2);
+        ctx.arc(bx, by, 4.4, 0, Math.PI * 2);
         ctx.fill();
         ctx.strokeStyle = '#ffffff';
-        ctx.lineWidth = 1;
+        ctx.lineWidth = 1.1;
         ctx.stroke();
       });
 
@@ -2898,8 +2930,11 @@ const MiniMap = ({ playerPosRef, remotePlayersRef, onClickMap, onTeleport, mapLa
       Object.values(remotes).forEach((rp) => {
         ctx.fillStyle = '#10b981';
         ctx.beginPath();
-        ctx.arc(toX(rp.x), toY(rp.z), 3.5, 0, Math.PI * 2);
+        ctx.arc(toX(rp.x), toY(rp.z), 3.6, 0, Math.PI * 2);
         ctx.fill();
+        ctx.strokeStyle = '#052e16';
+        ctx.lineWidth = 0.8;
+        ctx.stroke();
       });
 
       // 玩家自身
@@ -2908,7 +2943,7 @@ const MiniMap = ({ playerPosRef, remotePlayersRef, onClickMap, onTeleport, mapLa
         const px = toX(p.x), py = toY(p.z);
         ctx.fillStyle = '#38bdf8';
         ctx.beginPath();
-        ctx.arc(px, py, 4.5, 0, Math.PI * 2);
+        ctx.arc(px, py, 4.6, 0, Math.PI * 2);
         ctx.fill();
         ctx.strokeStyle = '#ffffff';
         ctx.lineWidth = 1.8;
@@ -2917,12 +2952,83 @@ const MiniMap = ({ playerPosRef, remotePlayersRef, onClickMap, onTeleport, mapLa
     };
     draw();
     return () => cancelAnimationFrame(raf);
-  }, []);
+  }, [playerPosRef, remotePlayersRef]);
 
-  const handleCanvasClick = (e) => {
+  const screenToWorld = (e) => {
     const rect = e.currentTarget.getBoundingClientRect();
     const nx = ((e.clientX - rect.left) / rect.width - 0.5) * (CITY.EXTENT * 2 + 16);
     const nz = ((e.clientY - rect.top) / rect.height - 0.5) * (CITY.EXTENT * 2 + 16);
+    return { nx, nz };
+  };
+
+  const handleCanvasMove = (e) => {
+    const { nx, nz } = screenToWorld(e);
+    let best = null;
+    let bestDist = 21;
+
+    // 1. 六大核心功能建筑
+    BUILDINGS_LIST.forEach((b) => {
+      const d = Math.hypot(b.center[0] - nx, b.center[1] - nz);
+      if (d < bestDist) {
+        bestDist = d;
+        const upg = buildingUpgrades?.[b.id];
+        const ownerTxt = upg ? `👑 Lv.${upg.level || 1} (${upg.ownerName}) · ` : '';
+        best = {
+          color: b.color,
+          title: `${b.icon} ${trEntity(b.id, lang, b.name)}`,
+          sub: `${ownerTxt}${ui.minimapTeleport || 'Click to teleport'}`,
+        };
+      }
+    });
+
+    // 2. 在线联机玩家
+    Object.values(remotePlayersRef.current || {}).forEach((rp) => {
+      const d = Math.hypot((rp.x || 0) - nx, (rp.z || 0) - nz);
+      if (d < Math.min(bestDist, 16)) {
+        bestDist = d;
+        best = {
+          color: '#10b981',
+          title: `${rp.flag || '🌐'} ${rp.name}${rp.generation > 1 ? ` (G${rp.generation})` : ''}`,
+          sub: ui.minimapOnline || 'Online Citizen',
+        };
+      }
+    });
+
+    // 3. 共创地块
+    CITY_PLOTS.forEach((pl) => {
+      const built = cityPlots?.[pl.id];
+      if (!built) return;
+      const d = Math.hypot(pl.pos[0] - nx, pl.pos[1] - nz);
+      if (d < Math.min(bestDist, 15)) {
+        bestDist = d;
+        const pj = PLOT_PROJECTS.find((x) => x.id === built.projectId);
+        best = {
+          color: '#fbbf24',
+          title: `${pj?.icon || '🏗️'} ${pj ? trEntity(pj.id, lang, pj.name) : pl.name}`,
+          sub: `${ui.minimapPlot || 'Co-op Plot'} · ${built.ownerName || ''}`,
+        };
+      }
+    });
+
+    // 4. 玩家自身位置
+    const p = playerPosRef.current;
+    if (p) {
+      const d = Math.hypot(p.x - nx, p.z - nz);
+      if (d < Math.min(bestDist, 15)) {
+        bestDist = d;
+        best = {
+          color: '#38bdf8',
+          title: `📍 ${ui.minimapYou || 'Your Location'}`,
+          sub: `(${Math.round(p.x)}, ${Math.round(p.z)})`,
+        };
+      }
+    }
+
+    setHoverSpot(best);
+  };
+
+  const handleCanvasClick = (e) => {
+    const { nx, nz } = screenToWorld(e);
     // 如果点在某个功能建筑附近，直接传送到门口
     const hitB = BUILDINGS_LIST.find((b) => Math.hypot(b.center[0] - nx, b.center[1] - nz) < 20);
     if (hitB) {
@@ -2933,21 +3039,37 @@ const MiniMap = ({ playerPosRef, remotePlayersRef, onClickMap, onTeleport, mapLa
   };
 
   return (
-    <div className="pointer-events-auto relative group rounded-2xl overflow-hidden bg-slate-900/80 backdrop-blur-md border border-white/15 shadow-xl">
-      <canvas
-        ref={canvasRef}
-        width={156}
-        height={156}
-        onClick={handleCanvasClick}
-        className="block w-[144px] h-[144px] cursor-pointer"
-        title="点击建筑圆点直达，或点击空白打开城市地图"
-      />
-      <button
-        onClick={onClickMap}
-        className="absolute bottom-1.5 right-1.5 px-2 py-0.5 rounded-md bg-slate-950/75 text-[10px] text-slate-200 hover:bg-slate-800 border border-white/10 cursor-pointer"
-      >
-        {mapLabel}
-      </button>
+    <div className="pointer-events-auto relative">
+      {/* 悬停浮窗提示（锚定在小地图正上方，永不出界） */}
+      {hoverSpot && (
+        <div className="pointer-events-none absolute bottom-full right-0 mb-2 z-30 px-2.5 py-1.5 rounded-xl bg-slate-950/92 backdrop-blur-md border border-white/20 shadow-2xl text-right whitespace-nowrap">
+          <div className="flex items-center justify-end gap-1.5 text-xs font-bold text-white">
+            <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: hoverSpot.color }} />
+            <span>{hoverSpot.title}</span>
+          </div>
+          {hoverSpot.sub && (
+            <div className="text-[10px] text-sky-300/90 mt-0.5">{hoverSpot.sub}</div>
+          )}
+        </div>
+      )}
+      <div className="relative rounded-2xl overflow-hidden bg-slate-900/80 backdrop-blur-md border border-white/15 shadow-xl">
+        <canvas
+          ref={canvasRef}
+          width={156}
+          height={156}
+          onMouseMove={handleCanvasMove}
+          onMouseLeave={() => setHoverSpot(null)}
+          onClick={handleCanvasClick}
+          className="block w-[90px] h-[90px] sm:w-[144px] sm:h-[144px] cursor-pointer"
+          title={ui.minimapHint || mapLabel}
+        />
+        <button
+          onClick={onClickMap}
+          className="absolute bottom-1 right-1 sm:bottom-1.5 sm:right-1.5 px-1.5 sm:px-2 py-0.5 rounded-md bg-slate-950/80 text-[9px] sm:text-[10px] text-slate-200 hover:bg-slate-800 border border-white/10 cursor-pointer"
+        >
+          {mapLabel}
+        </button>
+      </div>
     </div>
   );
 };
@@ -2958,27 +3080,27 @@ const MiniMap = ({ playerPosRef, remotePlayersRef, onClickMap, onTeleport, mapLa
 
 const ModalShell = ({ title, subtitle, onClose, maxWidth = 'max-w-lg', children }) => (
   <div
-    className="fixed inset-0 z-40 flex items-center justify-center bg-slate-950/45 backdrop-blur-xs p-4"
+    className="fixed inset-0 z-40 flex items-center justify-center bg-slate-950/45 backdrop-blur-xs p-2.5 sm:p-4"
     onClick={onClose}
   >
     <div
-      className={`w-full ${maxWidth} max-h-[86vh] flex flex-col bg-slate-900/95 backdrop-blur-xl border border-white/15 rounded-3xl shadow-2xl overflow-hidden text-slate-100`}
+      className={`w-full ${maxWidth} max-h-[84dvh] flex flex-col bg-slate-900/95 backdrop-blur-xl border border-white/15 rounded-2xl sm:rounded-3xl shadow-2xl overflow-hidden text-slate-100`}
       onClick={(e) => e.stopPropagation()}
     >
-      <div className="flex items-center justify-between px-6 py-4 border-b border-white/10 shrink-0">
-        <div>
-          <h3 className="text-lg font-bold tracking-tight text-white">{title}</h3>
-          {subtitle && <p className="text-xs text-slate-400 mt-0.5">{subtitle}</p>}
+      <div className="flex items-center justify-between gap-2 px-4 sm:px-6 py-3 sm:py-4 border-b border-white/10 shrink-0">
+        <div className="min-w-0">
+          <h3 className="text-base sm:text-lg font-bold tracking-tight text-white truncate">{title}</h3>
+          {subtitle && <p className="text-[11px] sm:text-xs text-slate-400 mt-0.5 line-clamp-2">{subtitle}</p>}
         </div>
         <button
           onClick={onClose}
-          className="p-1.5 rounded-full bg-white/5 hover:bg-white/15 text-slate-300 transition cursor-pointer"
-          aria-label="关闭"
+          className="p-1.5 rounded-full bg-white/5 hover:bg-white/15 text-slate-300 transition cursor-pointer shrink-0"
+          aria-label="Close"
         >
           <IconX className="w-4 h-4" />
         </button>
       </div>
-      <div className="p-6 overflow-y-auto">{children}</div>
+      <div className="p-4 sm:p-6 overflow-y-auto">{children}</div>
     </div>
   </div>
 );
@@ -3133,17 +3255,93 @@ export default function App() {
   buildingUpgradesRef.current = buildingUpgrades;
   useEffect(() => { storage.save('dc_v2_bld_upg', buildingUpgrades); }, [buildingUpgrades]);
 
-  // 左侧常驻滚动动态（世界时事 + 房间公屏聊天 + 私聊互动）
-  const [feedOpen, setFeedOpen] = useState(true);
+  // 左侧常驻滚动动态（世界时事 + 房间公屏聊天 + 私聊互动；手机端默认收起防遮挡，本地+云端持久化历史记录）
+  const [feedOpen, setFeedOpen] = useState(() => (typeof window !== 'undefined' ? window.innerWidth >= 1024 : true));
+  const [feedUnread, setFeedUnread] = useState(0);
+  const feedOpenRef = useRef(feedOpen);
+  feedOpenRef.current = feedOpen;
+  useEffect(() => {
+    if (feedOpen) setFeedUnread(0);
+  }, [feedOpen]);
+
   const [feedInput, setFeedInput] = useState('');
   const [dmInput, setDmInput] = useState('');
-  const [feedMessages, setFeedMessages] = useState(() => [
-    { id: 'boot', kind: 'event', time: 'LIVE', text: `${WORLD_EVENTS_POOL[initClock.worldYear % WORLD_EVENTS_POOL.length].icon} ${trEntity(WORLD_EVENTS_POOL[initClock.worldYear % WORLD_EVENTS_POOL.length].eventId, storage.load('dc_v2_lang', detectLang()))}` },
-  ]);
+  const [feedMessages, setFeedMessages] = useState(() => {
+    const saved = storage.load('dc_v2_feed_v1', null);
+    const curEv = WORLD_EVENTS_POOL[initClock.worldYear % WORLD_EVENTS_POOL.length];
+    const bootLine = {
+      id: `boot_${initClock.worldYear}`,
+      kind: 'event',
+      time: 'LIVE',
+      text: `${curEv.icon} ${trEntity(curEv.eventId, storage.load('dc_v2_lang', detectLang()))}`,
+    };
+    if (Array.isArray(saved) && saved.length > 0) {
+      return saved.some((x) => x && x.id === bootLine.id) ? saved.slice(-40) : [...saved.slice(-39), bootLine];
+    }
+    return [bootLine];
+  });
+  const feedMessagesRef = useRef(feedMessages);
+  feedMessagesRef.current = feedMessages;
+  useEffect(() => {
+    storage.save('dc_v2_feed_v1', feedMessages.slice(-40));
+  }, [feedMessages]);
+
+  const packRecentPublicChats = useCallback((msgs) => {
+    const pub = (msgs || [])
+      .filter((m) => m && m.kind === 'chat' && m.sender && (m.rawText || m.text))
+      .slice(-10)
+      .map((m) => ({
+        i: String(m.id || '').slice(0, 16),
+        t: String(m.time || '').slice(0, 5),
+        s: String(m.sender || '').slice(0, 12),
+        f: String(m.flag || '🌐').slice(0, 4),
+        g: Number(m.gen || 1),
+        m: String(m.rawText || m.text || '').slice(0, 36),
+        p: String(m.phraseId || '').slice(0, 12),
+      }));
+    while (pub.length > 1 && new TextEncoder().encode(JSON.stringify({ list: pub })).length > 1650) {
+      pub.shift();
+    }
+    return { list: pub };
+  }, []);
+
+  const mergeCloudRecentChats = useCallback((cloudObj) => {
+    if (!Array.isArray(cloudObj?.list) || cloudObj.list.length === 0) return;
+    setFeedMessages((prev) => {
+      const seen = new Set(prev.map((x) => x.id));
+      const added = [];
+      cloudObj.list.forEach((c) => {
+        if (!c || !c.i || seen.has(c.i)) return;
+        seen.add(c.i);
+        added.push({
+          id: c.i,
+          time: c.t || '',
+          kind: 'chat',
+          sender: c.s || 'Citizen',
+          flag: c.f || '🌐',
+          gen: c.g || 1,
+          text: c.m || '',
+          rawText: c.m || '',
+          phraseId: c.p || '',
+        });
+      });
+      if (added.length === 0) return prev;
+      return [...prev, ...added].slice(-40);
+    });
+  }, []);
+
   const appendFeed = useCallback((item) => {
     const now = new Date();
     const hm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
-    setFeedMessages((prev) => [...prev.slice(-39), { id: uid(), time: hm, ...item }]);
+    const entry = { id: item.id || uid(), time: hm, ...item };
+    setFeedMessages((prev) => {
+      if (prev.some((x) => x.id === entry.id)) return prev;
+      return [...prev.slice(-39), entry];
+    });
+    if (!feedOpenRef.current && (entry.kind === 'chat' || entry.kind === 'dm')) {
+      setFeedUnread((u) => Math.min(99, u + 1));
+    }
+    return entry;
   }, []);
 
   const [selfChat, setSelfChat] = useState('');
@@ -3179,16 +3377,20 @@ export default function App() {
     selfChatTimerRef.current = setTimeout(() => { setSelfChat(''); setSelfPhraseId(''); }, 4500);
     // 同步写入侧栏滚动聊天框并广播给房间
     const shown = phraseId && QUICK_PHRASES[phraseId] ? (QUICK_PHRASES[phraseId][lang] || clean) : clean;
-    appendFeed({
+    const msgId = uid();
+    const entry = appendFeed({
+      id: msgId,
       kind: toId ? 'dm' : 'chat',
       sender: profile.name,
       flag: myFlag,
       gen: soulAccount.generation,
       toName,
       text: shown,
+      rawText: clean,
       phraseId,
     });
     netAdapterRef.current?.sendEvent('CHAT_MSG', {
+      msgId,
       fromId: selfIdRef.current,
       fromName: profile.name,
       flag: myFlag,
@@ -3198,7 +3400,12 @@ export default function App() {
       text: clean,
       phraseId,
     });
-  }, [appendFeed, lang, myFlag, profile.name, soulAccount.generation]);
+    // 公屏发言同步将最近 10 条房间聊天持久化至 city_plots.__chat_recent__（私聊绝不写入公屏表）
+    if (!toId) {
+      const packed = packRecentPublicChats([...(feedMessagesRef.current || []), entry]);
+      netAdapterRef.current?.sendEvent('PLOT_UPDATE', { plotId: '__chat_recent__', data: packed });
+    }
+  }, [appendFeed, lang, myFlag, packRecentPublicChats, profile.name, soulAccount.generation]);
 
   const triggerWave = useCallback(() => {
     setWaveNonce((n) => n + 1);
@@ -3260,6 +3467,7 @@ export default function App() {
     if (prevFeedEventRef.current !== activeEvent.eventId) {
       prevFeedEventRef.current = activeEvent.eventId;
       appendFeed({
+        id: `ev_${worldYear}_${activeEvent.eventId}`,
         kind: 'event',
         text: `${activeEvent.icon} [${worldYear}${t.yearUnit}] ${trEntity(activeEvent.eventId, lang, activeEvent.headline)}`,
       });
@@ -3293,7 +3501,9 @@ export default function App() {
           setStocks(computeSyncedStocks(ck.cycleIdx));
         } else if (msg.type === 'PLOT_UPDATE' && msg.payload?.plotId) {
           const pid = String(msg.payload.plotId);
-          if (pid.startsWith('bld_')) {
+          if (pid === '__chat_recent__') {
+            mergeCloudRecentChats(msg.payload.data);
+          } else if (pid.startsWith('bld_')) {
             const bid = pid.slice(4);
             setBuildingUpgrades((prev) => ({ ...prev, [bid]: msg.payload.data }));
           } else {
@@ -3308,6 +3518,7 @@ export default function App() {
           Object.entries(buildingUpgradesRef.current || {}).forEach(([bid, data]) => {
             combined[`bld_${bid}`] = data;
           });
+          combined.__chat_recent__ = packRecentPublicChats(feedMessagesRef.current);
           if (Object.keys(combined).length > 0) {
             adapter.sendEvent('PLOTS_SNAPSHOT', { plots: combined });
           }
@@ -3315,7 +3526,8 @@ export default function App() {
           const nextPlots = {};
           const nextBlds = {};
           Object.entries(msg.payload.plots).forEach(([k, v]) => {
-            if (k.startsWith('bld_')) nextBlds[k.slice(4)] = v;
+            if (k === '__chat_recent__') mergeCloudRecentChats(v);
+            else if (k.startsWith('bld_')) nextBlds[k.slice(4)] = v;
             else nextPlots[k] = v;
           });
           if (Object.keys(nextPlots).length) setCityPlots((prev) => ({ ...nextPlots, ...prev }));
@@ -3325,12 +3537,15 @@ export default function App() {
           if (pl.toId && pl.toId !== selfIdRef.current) return;
           const txt = resolveChatDisplay(pl.text, pl.phraseId, lang);
           appendFeed({
+            id: pl.msgId || uid(),
             kind: pl.toId ? 'dm' : 'chat',
             sender: pl.fromName,
             flag: pl.flag || '🌐',
             gen: pl.gen || 1,
             toName: pl.toName,
             text: txt,
+            rawText: pl.text,
+            phraseId: pl.phraseId || '',
           });
           if (pl.toId === selfIdRef.current) {
             pushToast(`💌 ${pl.fromName} ${t.dmReceived}: “${txt}”`, 'good');
@@ -4060,212 +4275,224 @@ export default function App() {
         </div>
       )}
 
-      {/* ==================== 左侧常驻：世界时事与房间实时滚动聊天框 ==================== */}
-      <div className="fixed top-4 left-4 z-20 pointer-events-auto">
-        {!feedOpen ? (
-          <button
-            onClick={() => setFeedOpen(true)}
-            className="px-3.5 py-2 rounded-full bg-slate-900/80 hover:bg-slate-900/95 backdrop-blur-md border border-white/15 shadow-lg text-xs font-medium text-slate-100 cursor-pointer flex items-center gap-1.5"
-          >
-            <span>{t.feedExpand}</span>
-            <span className="px-1.5 py-0.2 rounded-full bg-emerald-500/25 text-emerald-300 text-[10px] font-mono">{peerList.length + 1}</span>
-          </button>
-        ) : (
-          <div className="w-[268px] rounded-2xl bg-slate-900/75 backdrop-blur-md border border-white/15 shadow-2xl overflow-hidden flex flex-col">
-            <div className="px-3 py-2 border-b border-white/10 flex items-center justify-between text-[11px]">
-              <div className="flex items-center gap-1.5 font-semibold text-slate-200 truncate">
-                <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shrink-0" />
-                <span className="truncate">{t.feedTitle}</span>
-              </div>
-              <button
-                onClick={() => setFeedOpen(false)}
-                className="text-slate-400 hover:text-white text-[10px] px-1.5 py-0.5 rounded bg-white/5 cursor-pointer shrink-0"
-              >
-                {t.feedCollapse}
-              </button>
-            </div>
-
-            {/* 滚动消息列表（最新世界时事 + 房间公屏 + 私信） */}
-            <div className="max-h-44 overflow-y-auto px-3 py-2 space-y-1.5 text-[11px]">
-              {feedMessages.slice(-18).map((m) => (
-                <div key={m.id} className="leading-snug break-words">
-                  {m.kind === 'event' ? (
-                    <div className="px-2 py-1 rounded-lg bg-amber-500/15 border border-amber-400/30 text-amber-200 font-medium">
-                      {m.text}
-                    </div>
-                  ) : m.kind === 'dm' ? (
-                    <div className="px-2 py-1 rounded-lg bg-purple-500/20 border border-purple-400/35 text-purple-200">
-                      <span className="font-semibold">💌 {m.sender}</span>
-                      {m.toName ? <span className="opacity-75"> → {m.toName}</span> : null}
-                      <span>: {m.text}</span>
-                    </div>
-                  ) : m.kind === 'system' ? (
-                    <div className="text-emerald-300/90 text-[10px]">{m.text}</div>
-                  ) : (
-                    <div className="text-slate-200">
-                      <span className="text-sky-300 font-semibold">{m.flag || '🌐'}{m.sender}{m.gen > 1 ? `(G${m.gen})` : ''}</span>
-                      <span className="text-slate-400">: </span>
-                      <span>{m.phraseId ? resolveChatDisplay(m.text, m.phraseId, lang) : m.text}</span>
-                    </div>
-                  )}
-                </div>
-              ))}
-            </div>
-
-            {/* 快捷表情一句话 + 输入框直发 */}
-            <div className="px-2.5 pt-1 pb-2 border-t border-white/10 space-y-1.5 bg-slate-950/40">
-              <div className="flex gap-1 overflow-x-auto no-scrollbar">
-                {Object.entries(QUICK_PHRASES).slice(0, 4).map(([pid, map]) => (
-                  <button
-                    key={pid}
-                    onClick={() => sayBubble(map[lang] || map.en, pid)}
-                    className="px-2 py-0.5 rounded-full bg-white/10 hover:bg-sky-500/30 text-[10px] text-slate-200 whitespace-nowrap cursor-pointer transition"
-                  >
-                    {map[lang] || map.en}
-                  </button>
-                ))}
-              </div>
-              <div className="flex gap-1.5">
-                <input
-                  value={feedInput}
-                  onChange={(e) => setFeedInput(e.target.value.slice(0, 32))}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' && feedInput.trim()) {
-                      sayBubble(feedInput);
-                      setFeedInput('');
-                    }
-                  }}
-                  placeholder={t.feedInputPh}
-                  className="flex-1 min-w-0 px-2.5 py-1 rounded-xl bg-slate-950/90 border border-white/15 text-[11px] text-white focus:outline-none focus:border-sky-400"
-                />
-                <button
-                  onClick={() => {
-                    if (feedInput.trim()) {
-                      sayBubble(feedInput);
-                      setFeedInput('');
-                    }
-                  }}
-                  className="px-2.5 py-1 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-bold text-[11px] cursor-pointer shrink-0"
-                >
-                  {t.send}
-                </button>
-              </div>
-            </div>
-          </div>
-        )}
-      </div>
-
-      {/* ==================== 顶部居中：全服同步 90s 三阶段时钟 & 时事胶囊 ==================== */}
-      <div className="fixed top-4 left-1/2 -translate-x-1/2 z-20 flex items-center gap-2 pointer-events-none">
-        <div className={`pointer-events-auto relative overflow-hidden flex items-center gap-2 px-3.5 py-2 rounded-full bg-slate-900/80 backdrop-blur-md border shadow-lg text-xs ${isTradeLocked ? 'border-rose-400/70 shadow-rose-500/20' : 'border-white/15'}`}>
-          <span className="font-mono font-semibold text-white">{worldYear}{t.yearUnit}</span>
-          <span className={`px-2 py-0.5 rounded-full border text-[11px] font-medium flex items-center gap-1 ${phaseMeta.pill}`}>
-            <span>{phaseMeta.icon}</span>
-            <span>{phaseMeta.label}</span>
-          </span>
-          <span className={`font-mono font-bold ${isTradeLocked ? 'text-rose-300' : 'text-slate-200'}`}>{countdownStr}</span>
-          <div className="w-px h-3.5 bg-white/15 mx-0.5" />
-          {onlineEnabled ? (
-            <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 text-[10px] font-mono whitespace-nowrap">
-              🌐 {t.clockSynced}
+      {/* ==================== 顶部自适应 HUD（手机端双排零重叠 / 桌面端左中右三栏） ==================== */}
+      <div className="fixed top-2.5 inset-x-2.5 sm:top-4 sm:inset-x-4 z-20 pointer-events-none flex flex-col gap-1.5 lg:flex-row lg:items-start lg:justify-between">
+        {/* 全服同步 90s 三阶段时钟 & 时事胶囊（手机第 1 排 / 桌面居中） */}
+        <div className="order-1 lg:order-2 flex items-center justify-between lg:justify-center gap-1.5 sm:gap-2 min-w-0">
+          <div className={`pointer-events-auto shrink-0 relative overflow-hidden flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3.5 py-1.5 sm:py-2 rounded-full bg-slate-900/85 backdrop-blur-md border shadow-lg text-[11px] sm:text-xs whitespace-nowrap ${isTradeLocked ? 'border-rose-400/70 shadow-rose-500/20' : 'border-white/15'}`}>
+            <span className="font-mono font-semibold text-white whitespace-nowrap">{worldYear}{t.yearUnit}</span>
+            <span className={`px-1.5 sm:px-2 py-0.5 rounded-full border text-[10px] sm:text-[11px] font-medium flex items-center gap-1 whitespace-nowrap shrink-0 ${phaseMeta.pill}`}>
+              <span>{phaseMeta.icon}</span>
+              <span className="hidden sm:inline whitespace-nowrap">{phaseMeta.label}</span>
             </span>
-          ) : (
-            <>
-              <button
-                onClick={() => setIsPaused((p) => !p)}
-                className="p-1 rounded-full hover:bg-white/10 text-slate-200 cursor-pointer"
-                title={isPaused ? 'Play' : 'Pause'}
-              >
-                {isPaused ? <IconPlay className="w-3.5 h-3.5 text-emerald-400" /> : <IconPause className="w-3.5 h-3.5" />}
-              </button>
-              <button
-                onClick={() => setSpeed((s) => (s === 1 ? 2 : 1))}
-                className={`px-1.5 py-0.5 rounded-full text-[11px] font-mono cursor-pointer transition ${speed === 2 ? 'bg-sky-500/30 text-sky-300' : 'text-slate-400 hover:text-white'}`}
-                title="1x / 2x"
-              >
-                {speed}x
-              </button>
-              <button
-                onClick={() => executeYearSettlement(null)}
-                className="p-1 rounded-full hover:bg-white/10 text-slate-300 cursor-pointer"
-                title="+1 Year"
-              >
-                <IconSkip className="w-3.5 h-3.5" />
-              </button>
-            </>
-          )}
-          {/* 底部 90s 阶段进度细条 */}
-          <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-white/10">
-            <div className={`h-full transition-all duration-300 ${phaseMeta.bar}`} style={{ width: `${clamp((turnElapsed / TURN_DURATION_SEC) * 100, 0, 100)}%` }} />
+            <span className={`font-mono font-bold whitespace-nowrap ${isTradeLocked ? 'text-rose-300' : 'text-slate-200'}`}>{countdownStr}</span>
+            <div className="w-px h-3.5 bg-white/15 mx-0.5 shrink-0" />
+            {onlineEnabled ? (
+              <span className="px-1.5 sm:px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 text-[10px] font-mono whitespace-nowrap">
+                🌐<span className="hidden md:inline"> {t.clockSynced}</span>
+              </span>
+            ) : (
+              <>
+                <button
+                  onClick={() => setIsPaused((p) => !p)}
+                  className="p-1 rounded-full hover:bg-white/10 text-slate-200 cursor-pointer"
+                  title={isPaused ? 'Play' : 'Pause'}
+                >
+                  {isPaused ? <IconPlay className="w-3.5 h-3.5 text-emerald-400" /> : <IconPause className="w-3.5 h-3.5" />}
+                </button>
+                <button
+                  onClick={() => setSpeed((s) => (s === 1 ? 2 : 1))}
+                  className={`px-1.5 py-0.5 rounded-full text-[11px] font-mono cursor-pointer transition ${speed === 2 ? 'bg-sky-500/30 text-sky-300' : 'text-slate-400 hover:text-white'}`}
+                  title="1x / 2x"
+                >
+                  {speed}x
+                </button>
+                <button
+                  onClick={() => executeYearSettlement(null)}
+                  className="p-1 rounded-full hover:bg-white/10 text-slate-300 cursor-pointer"
+                  title="+1 Year"
+                >
+                  <IconSkip className="w-3.5 h-3.5" />
+                </button>
+              </>
+            )}
+            {/* 底部 90s 阶段进度细条 */}
+            <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-white/10">
+              <div className={`h-full transition-all duration-300 ${phaseMeta.bar}`} style={{ width: `${clamp((turnElapsed / TURN_DURATION_SEC) * 100, 0, 100)}%` }} />
+            </div>
           </div>
+
+          <button
+            onClick={() => setDrawer((d) => (d === 'event' ? null : 'event'))}
+            className="pointer-events-auto min-w-0 flex-1 lg:flex-initial flex items-center gap-1 sm:gap-1.5 px-2.5 sm:px-3.5 py-1.5 sm:py-2 rounded-full bg-slate-900/80 hover:bg-slate-900/95 backdrop-blur-md border border-white/15 shadow-lg text-[11px] sm:text-xs text-slate-100 transition cursor-pointer max-w-[210px] sm:max-w-[240px]"
+          >
+            <span className="shrink-0">{activeEvent.icon}</span>
+            <span className="truncate font-medium">{trEntity(activeEvent.eventId, lang, activeEvent.headline)}</span>
+          </button>
         </div>
 
-        <button
-          onClick={() => setDrawer((d) => (d === 'event' ? null : 'event'))}
-          className="pointer-events-auto flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-slate-900/75 hover:bg-slate-900/90 backdrop-blur-md border border-white/15 shadow-lg text-xs text-slate-100 transition cursor-pointer max-w-[240px]"
-        >
-          <span>{activeEvent.icon}</span>
-          <span className="truncate font-medium">{trEntity(activeEvent.eventId, lang, activeEvent.headline)}</span>
-        </button>
-      </div>
+        {/* 手机第 2 排（左聊天开关 + 右快捷图标）/ 桌面拆分为左右两栏 */}
+        <div className="order-2 flex items-center justify-between gap-1.5 lg:contents">
+          {/* 左侧：世界时事与房间实时滚动聊天框 */}
+          <div className="relative pointer-events-auto min-w-0 lg:order-1">
+            {/* 折叠胶囊按钮（手机端常驻作开关；桌面端仅在收起时显示） */}
+            <button
+              onClick={() => setFeedOpen((o) => !o)}
+              className={`${feedOpen ? 'flex lg:hidden' : 'flex'} max-w-full px-2.5 sm:px-3.5 py-1.5 sm:py-2 rounded-full bg-slate-900/85 hover:bg-slate-900/95 backdrop-blur-md border border-white/15 shadow-lg text-[11px] sm:text-xs font-medium text-slate-100 cursor-pointer items-center gap-1.5 whitespace-nowrap`}
+            >
+              <span className="truncate">{t.feedExpand}</span>
+              <span className="px-1.5 py-0.2 rounded-full bg-emerald-500/25 text-emerald-300 text-[10px] font-mono shrink-0">{peerList.length + 1}</span>
+              {feedUnread > 0 && (
+                <span className="px-1.5 rounded-full bg-rose-500 text-white text-[10px] font-bold shrink-0">{feedUnread}</span>
+              )}
+            </button>
 
-      {/* ==================== 右上角：语言切换 + 车库 + 4个极简图标入口 ==================== */}
-      <div className="fixed top-4 right-4 z-20 flex items-center gap-2 pointer-events-auto">
-        <button
-          onClick={() => {
-            const idx = LANGUAGES.findIndex((l) => l.code === lang);
-            setLang(LANGUAGES[(idx + 1) % LANGUAGES.length].code);
-          }}
-          className="px-2.5 py-2 rounded-full bg-slate-900/75 hover:bg-slate-900/95 backdrop-blur-md border border-white/15 shadow-lg text-xs font-medium text-slate-100 transition cursor-pointer"
-          title="切换界面语言 / Switch Language"
-        >
-          {myFlag} {LANGUAGES.find((l) => l.code === lang)?.label}
-        </button>
-        <button
-          onClick={() => setDrawer((d) => (d === 'garage' ? null : 'garage'))}
-          title={t.garageBtn}
-          className={`px-3 py-2 rounded-full backdrop-blur-md border shadow-lg text-xs font-semibold transition cursor-pointer flex items-center gap-1 ${
-            drawer === 'garage'
-              ? 'bg-amber-400 text-slate-950 border-amber-300'
-              : player.drivingCarId
-              ? 'bg-emerald-500/25 text-emerald-200 border-emerald-400/40 hover:bg-emerald-500/35'
-              : 'bg-slate-900/75 hover:bg-slate-900/95 text-slate-200 border-white/15'
-          }`}
-        >
-          <span>{player.drivingCarId ? (VEHICLES_CONFIG.find((c) => c.id === player.drivingCarId)?.icon || '🚗') : '🚗'}</span>
-        </button>
-        {[
-          { id: 'life', icon: IconUser, label: t.life },
-          { id: 'map', icon: IconMap, label: `${t.map} (M)` },
-          { id: 'wardrobe', icon: IconShirt, label: t.wardrobe },
-          { id: 'online', icon: IconGlobe, label: `${t.online} (${peerList.length + 1})`, badge: peerList.length > 0 ? peerList.length + 1 : null },
-        ].map(({ id, icon: Ic, label, badge }) => (
-          <button
-            key={id}
-            onClick={() => setDrawer((d) => (d === id ? null : id))}
-            title={label}
-            className={`relative p-2.5 rounded-full backdrop-blur-md border shadow-lg transition cursor-pointer ${
-              drawer === id
-                ? 'bg-sky-500 text-slate-950 border-sky-300'
-                : 'bg-slate-900/75 hover:bg-slate-900/95 text-slate-200 border-white/15'
-            }`}
-          >
-            <Ic className="w-4 h-4" />
-            {badge && (
-              <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-emerald-500 text-[10px] font-bold text-slate-950 flex items-center justify-center">
-                {badge}
-              </span>
+            {feedOpen && (
+              <div className="absolute top-full left-0 mt-1.5 z-30 w-[min(300px,calc(100vw-20px))] lg:static lg:mt-0 lg:w-[268px] rounded-2xl bg-slate-900/88 lg:bg-slate-900/78 backdrop-blur-md border border-white/15 shadow-2xl overflow-hidden flex flex-col">
+                <div className="px-3 py-2 border-b border-white/10 flex items-center justify-between text-[11px]">
+                  <div className="flex items-center gap-1.5 font-semibold text-slate-200 truncate">
+                    <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shrink-0" />
+                    <span className="truncate">{t.feedTitle}</span>
+                  </div>
+                  <button
+                    onClick={() => setFeedOpen(false)}
+                    className="text-slate-300 hover:text-white text-[10px] px-2 py-0.5 rounded bg-white/10 cursor-pointer shrink-0"
+                  >
+                    {t.feedCollapse}
+                  </button>
+                </div>
+
+                {/* 滚动消息列表（历史记录持久保留 + 最新世界时事 + 房间公屏 + 私信） */}
+                <div className="max-h-40 sm:max-h-44 overflow-y-auto px-3 py-2 space-y-1.5 text-[11px]">
+                  {feedMessages.slice(-24).map((m) => (
+                    <div key={m.id} className="leading-snug break-words">
+                      {m.kind === 'event' ? (
+                        <div className="px-2 py-1 rounded-lg bg-amber-500/15 border border-amber-400/30 text-amber-200 font-medium">
+                          {m.text}
+                        </div>
+                      ) : m.kind === 'dm' ? (
+                        <div className="px-2 py-1 rounded-lg bg-purple-500/20 border border-purple-400/35 text-purple-200">
+                          <span className="font-semibold">💌 {m.sender}</span>
+                          {m.toName ? <span className="opacity-75"> → {m.toName}</span> : null}
+                          <span>: {m.text}</span>
+                        </div>
+                      ) : m.kind === 'system' ? (
+                        <div className="text-emerald-300/90 text-[10px]">{m.text}</div>
+                      ) : (
+                        <div className="text-slate-200">
+                          <span className="text-sky-300 font-semibold">{m.flag || '🌐'}{m.sender}{m.gen > 1 ? `(G${m.gen})` : ''}</span>
+                          {m.time ? <span className="text-[9px] text-slate-500 ml-1">{m.time}</span> : null}
+                          <span className="text-slate-400">: </span>
+                          <span>{m.phraseId ? resolveChatDisplay(m.rawText || m.text, m.phraseId, lang) : m.text}</span>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+
+                {/* 快捷表情一句话 + 输入框直发 */}
+                <div className="px-2.5 pt-1 pb-2 border-t border-white/10 space-y-1.5 bg-slate-950/45">
+                  <div className="flex gap-1 overflow-x-auto no-scrollbar">
+                    {Object.entries(QUICK_PHRASES).slice(0, 4).map(([pid, map]) => (
+                      <button
+                        key={pid}
+                        onClick={() => sayBubble(map[lang] || map.en, pid)}
+                        className="px-2 py-0.5 rounded-full bg-white/10 hover:bg-sky-500/30 text-[10px] text-slate-200 whitespace-nowrap cursor-pointer transition"
+                      >
+                        {map[lang] || map.en}
+                      </button>
+                    ))}
+                  </div>
+                  <div className="flex gap-1.5">
+                    <input
+                      value={feedInput}
+                      onChange={(e) => setFeedInput(e.target.value.slice(0, 32))}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && feedInput.trim()) {
+                          sayBubble(feedInput);
+                          setFeedInput('');
+                        }
+                      }}
+                      placeholder={t.feedInputPh}
+                      className="flex-1 min-w-0 px-2.5 py-1 rounded-xl bg-slate-950/90 border border-white/15 text-[11px] text-white focus:outline-none focus:border-sky-400"
+                    />
+                    <button
+                      onClick={() => {
+                        if (feedInput.trim()) {
+                          sayBubble(feedInput);
+                          setFeedInput('');
+                        }
+                      }}
+                      className="px-2.5 py-1 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-bold text-[11px] cursor-pointer shrink-0"
+                    >
+                      {t.send}
+                    </button>
+                  </div>
+                </div>
+              </div>
             )}
-          </button>
-        ))}
+          </div>
+
+          {/* 右上角：语言切换 + 车库 + 4个极简图标入口 */}
+          <div className="pointer-events-auto lg:order-3 flex items-center gap-1 sm:gap-2 shrink-0">
+            <button
+              onClick={() => {
+                const idx = LANGUAGES.findIndex((l) => l.code === lang);
+                setLang(LANGUAGES[(idx + 1) % LANGUAGES.length].code);
+              }}
+              className="w-8 h-8 sm:w-auto sm:h-auto sm:px-2.5 sm:py-2 rounded-full bg-slate-900/80 hover:bg-slate-900/95 backdrop-blur-md border border-white/15 shadow-lg text-xs font-medium text-slate-100 transition cursor-pointer flex items-center justify-center whitespace-nowrap"
+              title="切换界面语言 / Switch Language"
+            >
+              <span>{myFlag}</span>
+              <span className="hidden sm:inline ml-1">{LANGUAGES.find((l) => l.code === lang)?.label}</span>
+            </button>
+            <button
+              onClick={() => setDrawer((d) => (d === 'garage' ? null : 'garage'))}
+              title={t.garageBtn}
+              className={`w-8 h-8 sm:w-auto sm:h-auto sm:px-3 sm:py-2 rounded-full backdrop-blur-md border shadow-lg text-xs font-semibold transition cursor-pointer flex items-center justify-center ${
+                drawer === 'garage'
+                  ? 'bg-amber-400 text-slate-950 border-amber-300'
+                  : player.drivingCarId
+                  ? 'bg-emerald-500/25 text-emerald-200 border-emerald-400/40 hover:bg-emerald-500/35'
+                  : 'bg-slate-900/80 hover:bg-slate-900/95 text-slate-200 border-white/15'
+              }`}
+            >
+              <span>{player.drivingCarId ? (VEHICLES_CONFIG.find((c) => c.id === player.drivingCarId)?.icon || '🚗') : '🚗'}</span>
+            </button>
+            {[
+              { id: 'life', icon: IconUser, label: t.life },
+              { id: 'map', icon: IconMap, label: `${t.map} (M)` },
+              { id: 'wardrobe', icon: IconShirt, label: t.wardrobe },
+              { id: 'online', icon: IconGlobe, label: `${t.online} (${peerList.length + 1})`, badge: peerList.length > 0 ? peerList.length + 1 : null },
+            ].map(({ id, icon: Ic, label, badge }) => (
+              <button
+                key={id}
+                onClick={() => setDrawer((d) => (d === id ? null : id))}
+                title={label}
+                className={`relative w-8 h-8 sm:w-9 sm:h-9 rounded-full backdrop-blur-md border shadow-lg transition cursor-pointer flex items-center justify-center ${
+                  drawer === id
+                    ? 'bg-sky-500 text-slate-950 border-sky-300'
+                    : 'bg-slate-900/80 hover:bg-slate-900/95 text-slate-200 border-white/15'
+                }`}
+              >
+                <Ic className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+                {badge && (
+                  <span className="absolute -top-1 -right-1 min-w-[15px] h-3.5 px-1 rounded-full bg-emerald-500 text-[9px] font-bold text-slate-950 flex items-center justify-center">
+                    {badge}
+                  </span>
+                )}
+              </button>
+            ))}
+          </div>
+        </div>
       </div>
 
       {/* ==================== 自动消失的轻量提示 (Toast) ==================== */}
-      <div className="fixed top-16 left-1/2 -translate-x-1/2 z-30 flex flex-col items-center gap-1.5 pointer-events-none">
+      <div className="fixed top-24 lg:top-16 left-1/2 -translate-x-1/2 z-30 flex flex-col items-center gap-1.5 pointer-events-none w-[90vw] max-w-md">
         {toasts.map((toast) => (
           <div
             key={toast.id}
-            className={`px-3.5 py-1.5 rounded-full text-xs font-medium backdrop-blur-md border shadow-lg ${
+            className={`px-3.5 py-1.5 rounded-full text-xs font-medium backdrop-blur-md border shadow-lg text-center max-w-full truncate ${
               toast.tone === 'good'
                 ? 'bg-emerald-950/85 border-emerald-400/40 text-emerald-200'
                 : toast.tone === 'warn'
@@ -4284,35 +4511,35 @@ export default function App() {
       {currentNearObj && !uiBlocked && (
         <button
           onClick={() => setActiveBuilding(currentNearObj.id)}
-          className="fixed bottom-24 left-1/2 -translate-x-1/2 z-20 flex items-center gap-2.5 px-5 py-2.5 rounded-full bg-slate-900/90 hover:bg-slate-800 backdrop-blur-md border border-white/25 shadow-2xl text-sm font-medium text-white transition cursor-pointer"
+          className="fixed bottom-36 sm:bottom-24 left-1/2 -translate-x-1/2 z-20 flex items-center gap-2 px-4 sm:px-5 py-2 sm:py-2.5 rounded-full bg-slate-900/90 hover:bg-slate-800 backdrop-blur-md border border-white/25 shadow-2xl text-xs sm:text-sm font-medium text-white transition cursor-pointer whitespace-nowrap max-w-[90vw]"
         >
           <span>{currentNearObj.icon}</span>
-          <span>{t.enter} {trEntity(currentNearObj.id, lang, currentNearObj.name)}</span>
-          <kbd className="px-1.5 py-0.5 rounded bg-white/15 text-[11px] font-mono">E</kbd>
+          <span className="truncate">{t.enter} {trEntity(currentNearObj.id, lang, currentNearObj.name)}</span>
+          <kbd className="hidden sm:inline px-1.5 py-0.5 rounded bg-white/15 text-[11px] font-mono">E</kbd>
         </button>
       )}
 
-      {/* ==================== 左下角：模拟人生式极简市民卡（含一键上下车切换） ==================== */}
-      <div className="fixed bottom-4 left-4 z-20 pointer-events-auto">
-        <div className="w-[272px] rounded-3xl bg-slate-900/80 backdrop-blur-md border border-white/15 shadow-2xl p-3.5">
+      {/* ==================== 左下角：模拟人生式极简市民卡（手机紧凑零重叠 + 一键上下车切换） ==================== */}
+      <div className="fixed bottom-2.5 left-2.5 sm:bottom-4 sm:left-4 z-20 pointer-events-auto">
+        <div className="w-[calc(100vw-116px)] max-w-[238px] sm:w-[272px] sm:max-w-none rounded-2xl sm:rounded-3xl bg-slate-900/82 backdrop-blur-md border border-white/15 shadow-2xl p-2.5 sm:p-3.5">
           <div className="flex items-center justify-between gap-1.5">
             <button
               onClick={() => setDrawer('life')}
-              className="flex items-center gap-2 text-left group cursor-pointer min-w-0"
+              className="flex items-center gap-1.5 sm:gap-2 text-left group cursor-pointer min-w-0"
               title={t.life}
             >
               <div
-                className="w-8 h-8 rounded-full flex items-center justify-center shrink-0 border border-white/20 shadow-inner"
+                className="w-7 h-7 sm:w-8 sm:h-8 rounded-full flex items-center justify-center shrink-0 border border-white/20 shadow-inner"
                 style={{ backgroundColor: moodColor(player.san, player.maxSan) + '33' }}
               >
-                <div className="w-3 h-3 rotate-45 rounded-[2px]" style={{ backgroundColor: moodColor(player.san, player.maxSan) }} />
+                <div className="w-2.5 h-2.5 sm:w-3 sm:h-3 rotate-45 rounded-[2px]" style={{ backgroundColor: moodColor(player.san, player.maxSan) }} />
               </div>
               <div className="min-w-0">
                 <div className="flex items-center gap-1">
-                  <span className="font-bold text-sm text-white truncate group-hover:text-sky-300 transition">{profile.name}</span>
-                  <span className="text-[11px] text-slate-400 shrink-0">{player.age}{t.ageUnit}</span>
+                  <span className="font-bold text-xs sm:text-sm text-white truncate group-hover:text-sky-300 transition">{profile.name}</span>
+                  <span className="text-[10px] sm:text-[11px] text-slate-400 shrink-0">{player.age}{t.ageUnit}</span>
                 </div>
-                <div className="text-xs font-mono font-semibold text-amber-300">¥{fmt(player.cash)}</div>
+                <div className="text-[11px] sm:text-xs font-mono font-semibold text-amber-300 truncate">¥{fmt(player.cash)}</div>
               </div>
             </button>
 
@@ -4323,7 +4550,7 @@ export default function App() {
                     const nextCar = player.drivingCarId ? null : player.ownedCars[player.ownedCars.length - 1];
                     setPlayer((p) => ({ ...p, drivingCarId: nextCar }));
                   }}
-                  className={`px-2 py-1.5 rounded-xl border text-[11px] font-semibold cursor-pointer transition ${
+                  className={`px-1.5 sm:px-2 py-1 sm:py-1.5 rounded-xl border text-[11px] font-semibold cursor-pointer transition ${
                     player.drivingCarId ? 'bg-emerald-500/25 border-emerald-400/50 text-emerald-200' : 'bg-white/5 border-white/10 text-slate-300 hover:bg-white/15'
                   }`}
                   title={t.garageBtn}
@@ -4333,7 +4560,7 @@ export default function App() {
               ) : (
                 <button
                   onClick={() => setDrawer('garage')}
-                  className="px-2 py-1.5 rounded-xl bg-white/5 hover:bg-white/15 border border-white/10 text-[11px] text-slate-300 cursor-pointer"
+                  className="px-1.5 sm:px-2 py-1 sm:py-1.5 rounded-xl bg-white/5 hover:bg-white/15 border border-white/10 text-[11px] text-slate-300 cursor-pointer"
                   title={t.garageBtn}
                 >
                   🚗
@@ -4341,43 +4568,47 @@ export default function App() {
               )}
               <button
                 onClick={handleOvertime}
-                className="px-2 py-1.5 rounded-xl bg-white/5 hover:bg-amber-500/20 border border-white/10 text-[11px] text-amber-300 flex items-center gap-1 transition cursor-pointer"
+                className="px-1.5 sm:px-2 py-1 sm:py-1.5 rounded-xl bg-white/5 hover:bg-amber-500/20 border border-white/10 text-[10px] sm:text-[11px] text-amber-300 flex items-center gap-0.5 sm:gap-1 transition cursor-pointer"
                 title="+4 AP / -15 HP & SAN"
               >
-                <IconCoffee className="w-3.5 h-3.5" /> +4
+                <IconCoffee className="w-3 h-3 sm:w-3.5 sm:h-3.5" /> +4
               </button>
             </div>
           </div>
 
           {/* 极简三色进度条：健康 / 心态 / 行动点 */}
-          <div className="mt-3 space-y-1.5">
+          <div className="mt-2 sm:mt-3 space-y-1 sm:space-y-1.5">
             {[
               { label: t.hp, val: player.hp, max: 100, color: player.hp > 35 ? 'bg-emerald-400' : 'bg-rose-500' },
               { label: t.san, val: player.san, max: player.maxSan, color: player.san > 35 ? 'bg-sky-400' : 'bg-rose-500' },
               { label: t.ap, val: player.ap, max: player.maxAp, color: 'bg-amber-400', unit: 'AP' },
             ].map((bar) => (
-              <div key={bar.label} className="flex items-center gap-2 text-[11px]">
-                <span className="w-9 text-slate-400 truncate">{bar.label}</span>
+              <div key={bar.label} className="flex items-center gap-1.5 sm:gap-2 text-[10px] sm:text-[11px]">
+                <span className="w-8 sm:w-9 text-slate-400 truncate">{bar.label}</span>
                 <div className="flex-1 h-1.5 rounded-full bg-white/10 overflow-hidden">
                   <div className={`h-full rounded-full transition-all ${bar.color}`} style={{ width: `${clamp((bar.val / bar.max) * 100, 0, 100)}%` }} />
                 </div>
-                <span className="w-11 text-right font-mono text-slate-300">{bar.val}/{bar.max}</span>
+                <span className="w-9 sm:w-11 text-right font-mono text-slate-300">{bar.val}/{bar.max}</span>
               </div>
             ))}
           </div>
         </div>
       </div>
 
-      {/* ==================== 右下角：小地图 ==================== */}
-      <div className="fixed bottom-4 right-4 z-20 flex flex-col items-end gap-1.5 pointer-events-none">
+      {/* ==================== 右下角：小地图（支持悬停显示地标/玩家信息 + 点击直达） ==================== */}
+      <div className="fixed bottom-2.5 right-2.5 sm:bottom-4 sm:right-4 z-20 flex flex-col items-end gap-1.5 pointer-events-none">
         <MiniMap
           playerPosRef={playerPosRef}
           remotePlayersRef={remotePlayersRef}
+          cityPlots={cityPlots}
+          buildingUpgrades={buildingUpgrades}
+          lang={lang}
+          ui={t}
           onClickMap={() => setDrawer((d) => (d === 'map' ? null : 'map'))}
           onTeleport={(b) => teleportToBuilding(b, true)}
           mapLabel={t.map}
         />
-        <div className="text-[10px] text-white/60 drop-shadow px-1">{t.controlsHint}</div>
+        <div className="hidden sm:block text-[10px] text-white/60 drop-shadow px-1">{t.controlsHint}</div>
       </div>
 
       {/* ==================== 抽屉 1：性格与人生规划 (捏人/五维/愿望/重开) ==================== */}

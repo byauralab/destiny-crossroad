@@ -120,6 +120,9 @@ export const I18N: Record<LangCode, Record<string, string>> = {
     landmarkIncome: '地标年分红', landmarkMax: '顶级地标 Lv.3',
     landmarkBoughtToast: '👑 成功买断城市地标！3D 黄金冠冕已全城点亮',
     landmarkUpgradedToast: '🏛️ 地标升级完成！分红与建筑外观同步进化',
+    minimapYou: '我的当前位置', minimapTeleport: '点击直达门口',
+    minimapOnline: '在线市民', minimapPlot: '共创地块',
+    minimapHint: '悬停圆点查看详情 · 点击地标直达',
   },
   en: {
     yearUnit: '', ageUnit: 'y', hp: 'HP', san: 'Mood', ap: 'AP',
@@ -207,6 +210,9 @@ export const I18N: Record<LangCode, Record<string, string>> = {
     landmarkIncome: 'Annual Dividend', landmarkMax: 'Max Landmark Lv.3',
     landmarkBoughtToast: '👑 Landmark acquired! 3D Golden Crown unlocked!',
     landmarkUpgradedToast: '🏛️ Landmark upgraded! Higher dividends & grander crown',
+    minimapYou: 'Your Location', minimapTeleport: 'Click to teleport',
+    minimapOnline: 'Online Citizen', minimapPlot: 'Co-op Plot',
+    minimapHint: 'Hover dots for info · Click landmark to travel',
   },
   ja: {
     yearUnit: '年', ageUnit: '歳', hp: '健康', san: '気分', ap: '行動',
@@ -294,6 +300,9 @@ export const I18N: Record<LangCode, Record<string, string>> = {
     landmarkIncome: '年間オーナー配当', landmarkMax: '最高ランク Lv.3',
     landmarkBoughtToast: '👑 ランドマーク買収成功！3D黄金クラウン点灯！',
     landmarkUpgradedToast: '🏛️ ランドマーク強化完了！配当と外観が進化',
+    minimapYou: '現在地', minimapTeleport: 'クリックで入口へ移動',
+    minimapOnline: 'オンライン市民', minimapPlot: '共創区画',
+    minimapHint: '点にカーソルで詳細・クリックで移動',
   },
   ko: {
     yearUnit: '년', ageUnit: '세', hp: '건강', san: '기분', ap: '행동',
@@ -381,6 +390,9 @@ export const I18N: Record<LangCode, Record<string, string>> = {
     landmarkIncome: '연간 오너 배당', landmarkMax: '최고 등급 Lv.3',
     landmarkBoughtToast: '👑 랜드마크 인수 성공! 3D 황금 크라운 점등!',
     landmarkUpgradedToast: '🏛️ 랜드마크 업그레이드 완료! 배당 및 외형 진화',
+    minimapYou: '내 위치', minimapTeleport: '클릭해 입구로 이동',
+    minimapOnline: '접속 시민', minimapPlot: '공창 부지',
+    minimapHint: '점 위에 올려 확인 · 클릭해 이동',
   },
 };
 
