@@ -256,9 +256,17 @@ function computeSyncedStocks(cycleIdx) {
 }
 
 const HOUSING_TIERS = [
-  { id: 'basement', name: '地下室', rent: 1200, buyPrice: 0, hpRegen: -2, sanRegen: -4, desc: '阴暗潮湿，每年 -2 HP / -4 SAN' },
-  { id: 'studio', name: '胶囊公寓', rent: 3200, buyPrice: 85000, hpRegen: 3, sanRegen: 4, desc: '干净温馨，每年 +3 HP / +4 SAN' },
-  { id: 'penthouse', name: '云顶大平层', rent: 8000, buyPrice: 260000, hpRegen: 10, sanRegen: 12, desc: '俯瞰全城，每年 +10 HP / +12 SAN' },
+  { id: 'basement', name: '地下室', rent: 1200, buyPrice: 0, upgradeBase: 0, hpRegen: -2, sanRegen: -4, desc: '阴暗潮湿，每年 -2 HP / -4 SAN' },
+  { id: 'studio', name: '胶囊公寓', rent: 3200, buyPrice: 85000, upgradeBase: 28000, hpRegen: 3, sanRegen: 4, desc: '干净温馨，每年 +3 HP / +4 SAN' },
+  { id: 'penthouse', name: '云顶大平层', rent: 8000, buyPrice: 260000, upgradeBase: 75000, hpRegen: 10, sanRegen: 12, desc: '俯瞰全城，每年 +10 HP / +12 SAN' },
+  { id: 'villa', name: '花园独栋庄园', rent: 16000, buyPrice: 580000, upgradeBase: 140000, hpRegen: 18, sanRegen: 20, desc: '泳池花园，每年 +18 HP / +20 SAN' },
+];
+
+const VEHICLES_CONFIG = [
+  { id: 'car_scooter', name: '薄荷小电驴', icon: '🛵', price: 18000, walkSpeed: 7.5, runSpeed: 12.5, color: '#2dd4bf', accent: '#f0fdfa', chaBonus: 0, sanYearly: 2 },
+  { id: 'car_beetle', name: '奶油甲壳虫', icon: '🚗', price: 68000, walkSpeed: 10.5, runSpeed: 16.0, color: '#fb7185', accent: '#fef3c7', chaBonus: 5, sanYearly: 4 },
+  { id: 'car_cyber', name: '霓虹超跑 GT', icon: '🏎️', price: 198000, walkSpeed: 13.5, runSpeed: 21.0, color: '#8b5cf6', accent: '#22d3ee', chaBonus: 12, sanYearly: 6 },
+  { id: 'car_gold', name: '皇家黄金敞篷', icon: '👑', price: 480000, walkSpeed: 15.5, runSpeed: 24.5, color: '#facc15', accent: '#fef08a', chaBonus: 20, sanYearly: 10 },
 ];
 
 // ---------------------------------------------------------------------------
@@ -291,14 +299,14 @@ function blockType(i, j) {
   return 'suburb';
 }
 
-// 六大功能建筑：door = 入口感应点（人行道上）
+// 六大功能建筑：door = 入口感应点（人行道上），支持地标产权买断与 Lv.1~Lv.3 3D 升级
 const BUILDINGS_LIST = [
-  { id: 'talent_center', name: '人才中心', icon: '💼', block: [-1, -1], color: '#0ea5e9', desc: '打工赚钱' },
-  { id: 'stock_exchange', name: '联合交易所', icon: '📈', block: [1, -1], color: '#10b981', desc: '买卖股票' },
-  { id: 'incubator', name: '孵化器大厦', icon: '🚀', block: [0, -1], color: '#8b5cf6', desc: '高风险创业' },
-  { id: 'night_market', name: '夜市美食街', icon: '🍢', block: [0, 1], color: '#f59e0b', desc: '吃喝回血' },
-  { id: 'hospital', name: '仁心医院', icon: '🏥', block: [-1, 1], color: '#f43f5e', desc: '治疗与基因改造' },
-  { id: 'apartment', name: '云顶公寓', icon: '🏢', block: [1, 1], color: '#06b6d4', desc: '租房 / 买房' },
+  { id: 'talent_center', name: '人才中心', icon: '💼', block: [-1, -1], color: '#0ea5e9', desc: '打工赚钱', buyoutPrice: 160000, baseDividend: 11000, crownY: 16.5 },
+  { id: 'stock_exchange', name: '联合交易所', icon: '📈', block: [1, -1], color: '#10b981', desc: '买卖股票', buyoutPrice: 360000, baseDividend: 24000, crownY: 22.0 },
+  { id: 'incubator', name: '孵化器大厦', icon: '🚀', block: [0, -1], color: '#8b5cf6', desc: '高风险创业', buyoutPrice: 280000, baseDividend: 18500, crownY: 25.0 },
+  { id: 'night_market', name: '夜市美食街', icon: '🍢', block: [0, 1], color: '#f59e0b', desc: '吃喝回血', buyoutPrice: 135000, baseDividend: 9500, crownY: 11.5 },
+  { id: 'hospital', name: '仁心医院', icon: '🏥', block: [-1, 1], color: '#f43f5e', desc: '治疗与基因改造', buyoutPrice: 220000, baseDividend: 15000, crownY: 17.5 },
+  { id: 'apartment', name: '云顶公寓', icon: '🏢', block: [1, 1], color: '#06b6d4', desc: '租房 / 买房', buyoutPrice: 320000, baseDividend: 21000, crownY: 24.0 },
 ].map((b) => {
   const cx = blockCenter(b.block[0]);
   const cz = blockCenter(b.block[1]);
@@ -1820,16 +1828,117 @@ function buildPlotStructure(plotDef, built, lang = 'zh') {
   return g;
 }
 
+// 玩家可驾驶 Q 版盲盒座驾 3D 模型（小电驴 / 奶油甲壳虫 / 霓虹超跑 / 皇家黄金敞篷）
+function createPlayerVehicleMesh(carId) {
+  const cfg = VEHICLES_CONFIG.find((c) => c.id === carId);
+  if (!cfg) return null;
+  const g = new THREE.Group();
+  const bodyMat = clayMat(cfg.color, { roughness: carId === 'car_gold' ? 0.16 : 0.24, clearcoat: 1.0, metalness: carId === 'car_gold' ? 0.55 : 0.08 });
+  const accMat = clayMat(cfg.accent, { roughness: 0.22, clearcoat: 0.9, emissive: carId === 'car_cyber' ? cfg.accent : '#000000', emissiveIntensity: carId === 'car_cyber' ? 0.85 : 0 });
+  const tireMat = clayMat('#1f2937', { roughness: 0.72, clearcoat: 0.2 });
+  const glassMat = clayMat('#bae6fd', { roughness: 0.08, clearcoat: 1.0, transparent: true, opacity: 0.72 });
+  const lampMat = clayMat('#fef9c3', { emissive: '#fde047', emissiveIntensity: 1.1 });
+
+  const addPart = (geo, mat, x, y, z, sx, sy, sz, rx = 0, ry = 0, rz = 0) => {
+    const m = new THREE.Mesh(geo, mat);
+    m.position.set(x, y, z);
+    m.scale.set(sx, sy, sz);
+    m.rotation.set(rx, ry, rz);
+    m.castShadow = true;
+    g.add(m);
+    return m;
+  };
+
+  if (carId === 'car_scooter') {
+    // 薄荷小电驴
+    addPart(capsuleGeo(0.22, 0.95, 12), bodyMat, 0, 0.34, -0.05, 1, 0.85, 1.35, Math.PI / 2, 0, 0);
+    addPart(CYL_GEO, bodyMat, 0, 0.72, 0.45, 0.07, 0.72, 0.07, -0.22, 0, 0);
+    addPart(CYL_GEO, accMat, 0, 1.06, 0.38, 0.05, 0.62, 0.05, 0, 0, Math.PI / 2);
+    addPart(SPHERE_GEO, lampMat, 0, 0.98, 0.5, 0.13, 0.13, 0.1);
+    addPart(CYL_GEO, tireMat, 0, 0.22, 0.52, 0.22, 0.14, 0.22, 0, 0, Math.PI / 2);
+    addPart(CYL_GEO, tireMat, 0, 0.22, -0.52, 0.22, 0.14, 0.22, 0, 0, Math.PI / 2);
+  } else {
+    // 敞篷 Q 版跑车 / 甲壳虫（让可爱的盲盒角色上半身刚好露在驾驶舱里）
+    const wide = carId === 'car_cyber' ? 1.38 : 1.24;
+    const len = carId === 'car_cyber' ? 1.28 : 1.12;
+    addPart(capsuleGeo(0.45, 1.85, 16), bodyMat, 0, 0.44, 0, wide, 0.76, len, Math.PI / 2, 0, 0);
+    addPart(UNIT_BOX, accMat, 0, 0.48, 0, wide * 0.92, 0.16, len * 1.95);
+    // 前挡风玻璃
+    addPart(UNIT_BOX, glassMat, 0, 0.82, 0.48, wide * 0.78, 0.34, 0.08, -0.38, 0, 0);
+    // 四个胖胖车轮
+    [[-0.66, 0.72], [0.66, 0.72], [-0.66, -0.72], [0.66, -0.72]].forEach(([wx, wz]) => {
+      addPart(CYL_GEO, tireMat, wx, 0.26, wz, 0.26, 0.22, 0.26, 0, 0, Math.PI / 2);
+    });
+    // 圆圆前车灯
+    addPart(SPHERE_GEO, lampMat, -0.42, 0.52, 1.15 * len, 0.15, 0.15, 0.1);
+    addPart(SPHERE_GEO, lampMat, 0.42, 0.52, 1.15 * len, 0.15, 0.15, 0.1);
+    // 超跑 / 黄金敞篷专属尾翼
+    if (carId === 'car_cyber' || carId === 'car_gold') {
+      addPart(UNIT_BOX, accMat, 0, 0.86, -1.05 * len, wide * 0.96, 0.08, 0.28);
+      addPart(UNIT_BOX, bodyMat, -0.38, 0.72, -1.0 * len, 0.08, 0.26, 0.16);
+      addPart(UNIT_BOX, bodyMat, 0.38, 0.72, -1.0 * len, 0.08, 0.26, 0.16);
+    }
+  }
+  return g;
+}
+
+// 六大核心建筑买断后的 3D 黄金冠冕 / 全息光环升级模型（Lv.1 ~ Lv.3）
+function buildLandmarkCrown(def, upg, lang = 'zh') {
+  const lv = clamp(upg?.level || 1, 1, 3);
+  const g = new THREE.Group();
+  const goldMat = clayMat('#facc15', { roughness: 0.18, metalness: 0.65, clearcoat: 1.0, emissive: '#f59e0b', emissiveIntensity: 0.35 + lv * 0.15 });
+  const gemMat = clayMat(def.color, { roughness: 0.1, clearcoat: 1.0, emissive: def.color, emissiveIntensity: 1.1 });
+
+  // 屋顶黄金底座环
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(2.2 + lv * 0.45, 0.22, 14, 36), goldMat);
+  ring.rotation.x = Math.PI / 2;
+  g.add(ring);
+
+  // 悬浮旋转黄金皇冠钻石
+  const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.95 + lv * 0.25, 0), lv >= 3 ? goldMat : gemMat);
+  gem.position.y = 1.6 + lv * 0.3;
+  g.add(gem);
+
+  if (lv >= 2) {
+    const halo = new THREE.Mesh(new THREE.TorusGeometry(1.55 + lv * 0.25, 0.1, 10, 32), gemMat);
+    halo.rotation.x = Math.PI / 3;
+    halo.position.y = 1.6 + lv * 0.3;
+    g.add(halo);
+  }
+  if (lv >= 3) {
+    // Lv.3 顶级摩天地标：四角黄金尖塔柱
+    for (let k = 0; k < 4; k++) {
+      const a = (k / 4) * Math.PI * 2 + Math.PI / 4;
+      const spire = new THREE.Mesh(new THREE.ConeGeometry(0.38, 2.6, 12), goldMat);
+      spire.position.set(Math.cos(a) * 2.6, 1.3, Math.sin(a) * 2.6);
+      g.add(spire);
+    }
+  }
+
+  const bName = trEntity(def.id, lang, def.name);
+  const badge = makeLabelSprite(`👑 ${bName} Lv.${lv} · ${upg.ownerName}`, {
+    height: 0.56,
+    bg: 'rgba(120,53,15,0.92)',
+    color: '#fef08a',
+  });
+  badge.position.set(0, 3.3 + lv * 0.4, 0);
+  g.add(badge);
+
+  g.position.set(def.center[0], CITY.CURB + (def.crownY || 16), def.center[1]);
+  g.userData = { gem };
+  return g;
+}
+
 const CityViewport = ({
   activeEvent, worldYear, stocks, tombstones, npcs, player, soulAccount, look, isPaused, turnSeconds, speed,
   onlineEnabled, clockOffsetRef,
   playerPosRef, teleportRef, remotePlayersRef, uiBlocked,
-  cityPlots, selfChat, waveNonce, lang,
+  cityPlots, buildingUpgrades, drivingCarId, selfChat, waveNonce, lang,
   onSelectBuilding, onSelectTombstone, onSelectNpc, onSelectPlot, onSelectRemote, onNearBuilding, onHover,
 }) => {
   const mountRef = useRef(null);
   const P = useRef({});
-  P.current = { activeEvent, worldYear, stocks, tombstones, npcs, player, soulAccount, isPaused, turnSeconds, speed, onlineEnabled, clockOffsetRef, uiBlocked, cityPlots, lang, onSelectBuilding, onSelectTombstone, onSelectNpc, onSelectPlot, onSelectRemote, onNearBuilding, onHover };
+  P.current = { activeEvent, worldYear, stocks, tombstones, npcs, player, soulAccount, isPaused, turnSeconds, speed, onlineEnabled, clockOffsetRef, uiBlocked, cityPlots, buildingUpgrades, drivingCarId, lang, onSelectBuilding, onSelectTombstone, onSelectNpc, onSelectPlot, onSelectRemote, onNearBuilding, onHover };
   const S = useRef(null);
 
   useEffect(() => {
@@ -1886,6 +1995,8 @@ const CityViewport = ({
     const city = buildCity(scene, M);
     const plotGroup = new THREE.Group();
     scene.add(plotGroup);
+    const crownGroup = new THREE.Group();
+    scene.add(crownGroup);
 
     // 玩家
     const playerHolder = new THREE.Group();
@@ -1924,16 +2035,17 @@ const CityViewport = ({
     for (let k = 0; k < 26; k++) spawnAgent(null, false);
 
     const remotes = new Map();
+    const startPos = playerPosRef.current || { ...PLAYER_START, ry: 0 };
 
     const state = {
-      renderer, scene, camera, sun, hemi, skyMat, M, city, plotGroup, playerHolder, plumbob, vfx, agents, remotes, clickMarker,
-      character: null, selfBubble: null, refreshEnv, lastEnvHour: -99, lastEventId: null,
-      yaw: 0.35, pitchAdj: 0, dist: 22, camTarget: new THREE.Vector3(PLAYER_START.x, 0, PLAYER_START.z),
-      keys: {}, target: null, pendingOpen: null, nearId: null, ry: 0, curSpeed: 0, dayT: 0.2, sub: 0, lastTurn: null,
+      renderer, scene, camera, sun, hemi, skyMat, M, city, plotGroup, crownGroup, playerHolder, plumbob, vfx, agents, remotes, clickMarker,
+      character: null, playerVehicle: null, selfBubble: null, refreshEnv, lastEnvHour: -99, lastEventId: null,
+      yaw: 0.35, pitchAdj: 0, dist: 22, camTarget: new THREE.Vector3(startPos.x, 0, startPos.z),
+      keys: {}, target: null, pendingOpen: null, nearId: null, ry: startPos.ry || 0, curSpeed: 0, dayT: 0.2, sub: 0, lastTurn: null,
       hoverAt: 0, stuckT: 0, snow: null,
     };
     S.current = state;
-    playerPosRef.current = { ...PLAYER_START, ry: 0 };
+    playerPosRef.current = { x: startPos.x, z: startPos.z, ry: startPos.ry || 0 };
 
     // 雪
     const snowGeo = new THREE.BufferGeometry();
@@ -2207,12 +2319,15 @@ const CityViewport = ({
         }
       }
       const run = state.keys.ShiftLeft || state.keys.ShiftRight || (state.target && Math.hypot(state.target.x - x, state.target.z - z) > 25);
-      const targetSpeed = mvx || mvz ? (run ? 9 : 4.6) : 0;
+      const carCfg = pp.drivingCarId ? VEHICLES_CONFIG.find((c) => c.id === pp.drivingCarId) : null;
+      const walkSpd = carCfg ? carCfg.walkSpeed : 4.6;
+      const runSpd = carCfg ? carCfg.runSpeed : 9.0;
+      const targetSpeed = mvx || mvz ? (run ? runSpd : walkSpd) : 0;
       state.curSpeed = lerp(state.curSpeed, targetSpeed, 1 - Math.exp(-dt * 10));
       if (mvx || mvz) {
         const len = Math.hypot(mvx, mvz);
         const nx = x + (mvx / len) * state.curSpeed * dt, nz = z + (mvz / len) * state.curSpeed * dt;
-        const [rx, rz] = resolveCollision(nx, nz);
+        const [rx, rz] = resolveCollision(nx, nz, carCfg ? 0.65 : 0.38);
         if (state.target && Math.hypot(rx - x, rz - z) < state.curSpeed * dt * 0.2) { state.stuckT += dt; if (state.stuckT > 0.6) { state.target = null; state.pendingOpen = null; state.stuckT = 0; } } else state.stuckT = 0;
         x = rx; z = rz;
         const want = Math.atan2(mvx, mvz);
@@ -2222,19 +2337,34 @@ const CityViewport = ({
       playerPosRef.current = { x, z, ry: state.ry };
       const gy = groundHeightAt(x, z);
       playerHolder.position.set(x, lerp(playerHolder.position.y, gy, 0.3), z);
-      if (state.character) { state.character.root.rotation.y = state.ry; state.character.update(dt, state.curSpeed); }
+      if (state.playerVehicle) {
+        state.playerVehicle.rotation.y = state.ry;
+        state.playerVehicle.position.y = Math.sin(t * 12) * (state.curSpeed > 1 ? 0.025 : 0.005);
+      }
+      if (state.character) {
+        state.character.root.rotation.y = state.ry;
+        state.character.root.position.y = carCfg ? 0.22 : 0;
+        state.character.update(dt, carCfg ? 0 : state.curSpeed);
+      }
       playerHolder.visible = alive;
-      plumbob.position.set(0, 2.25 + Math.sin(t * 2) * 0.05, 0);
+      plumbob.position.set(0, (carCfg ? 2.48 : 2.25) + Math.sin(t * 2) * 0.05, 0);
       plumbob.rotation.y += dt * 1.5;
       const mc = moodColor(pp.player.san, pp.player.maxSan);
       plumbob.material.color.set(mc); plumbob.material.emissive.set(mc);
-      vfx.ring.visible = alive;
+      vfx.ring.visible = alive && !carCfg;
       vfx.update(dt, x, playerHolder.position.y, z, state.curSpeed > 0.5);
       clickMarker.material.opacity = Math.max(0, clickMarker.material.opacity - dt * 1.2);
 
+      // 旋转已买断地标屋顶的黄金钻石皇冠
+      crownGroup.children.forEach((cg) => {
+        if (cg.userData?.gem) {
+          cg.userData.gem.rotation.y += dt * 1.4;
+        }
+      });
+
       // 入口检测
       let near = null;
-      BUILDINGS_LIST.forEach((b) => { if (Math.hypot(x - b.door[0], z - b.door[1]) < 3.2) near = b.id; });
+      BUILDINGS_LIST.forEach((b) => { if (Math.hypot(x - b.door[0], z - b.door[1]) < 3.6) near = b.id; });
       if (near !== state.nearId) { state.nearId = near; pp.onNearBuilding(near); }
       city.doorRings.forEach((r) => {
         const active = r.userData.buildingId === near;
@@ -2280,18 +2410,34 @@ const CityViewport = ({
         }
       });
 
-      // 联网玩家（支持点击互动、3D头顶聊天气泡与挥手同步）
+      // 联网玩家（支持点击互动、3D头顶聊天气泡、挥手、座驾同步与跨世故人标识）
       const net = remotePlayersRef.current || {};
+      const bondedMap = pp.soulAccount?.bondedPeers || {};
       Object.values(net).forEach((rp) => {
+        const isReunion = bondedMap[rp.id] && ((rp.generation || 1) > (bondedMap[rp.id].theirGen || 1) || (pp.soulAccount?.generation || 1) > (bondedMap[rp.id].myGen || 1));
+        const fullSig = `${rp.sig}_${rp.drivingCarId || ''}_${rp.generation || 1}_${isReunion ? 'R' : ''}`;
         let r = remotes.get(rp.id);
-        if (!r || r.sig !== rp.sig) {
-          if (r) { scene.remove(r.h.root); r.h.dispose(); }
+        if (!r || r.sig !== fullSig) {
+          if (r) { scene.remove(r.holder); r.h.dispose(); }
+          const holder = new THREE.Group();
           const h = createHuman({ look: rp.look || { skinTone: SKIN_TONES[1], hairColor: HAIR_COLORS[0], hairStyle: 'short' }, skinId: rp.skinId, halo: rp.halo });
-          h.root.traverse((o) => { o.userData.remoteId = rp.id; });
-          const label = makeLabelSprite(`${rp.flag || '🌐'} ${rp.name}`, { height: 0.34, bg: 'rgba(16,185,129,0.88)' });
-          label.position.set(0, 2.3, 0); h.root.add(label);
-          scene.add(h.root);
-          r = { h, x: rp.x, z: rp.z, ry: rp.ry, sig: rp.sig, chatText: '', chatSprite: null, waveNonce: rp.waveNonce || 0 };
+          if (rp.drivingCarId) {
+            const rv = createPlayerVehicleMesh(rp.drivingCarId);
+            if (rv) holder.add(rv);
+            h.root.position.y = 0.22;
+          }
+          holder.add(h.root);
+          holder.traverse((o) => { o.userData.remoteId = rp.id; });
+          const genTag = rp.generation > 1 ? ` · G${rp.generation}` : '';
+          const reunionIcon = isReunion ? '✨ ' : '';
+          const label = makeLabelSprite(`${reunionIcon}${rp.flag || '🌐'} ${rp.name}${genTag}`, {
+            height: 0.35,
+            bg: isReunion ? 'rgba(168,85,247,0.92)' : 'rgba(16,185,129,0.88)',
+          });
+          label.position.set(0, rp.drivingCarId ? 2.52 : 2.3, 0);
+          holder.add(label);
+          scene.add(holder);
+          r = { holder, h, x: rp.x, z: rp.z, ry: rp.ry, sig: fullSig, chatText: '', chatSprite: null, waveNonce: rp.waveNonce || 0, driving: !!rp.drivingCarId };
           remotes.set(rp.id, r);
         }
         if (rp.waveNonce && rp.waveNonce !== r.waveNonce) {
@@ -2301,22 +2447,22 @@ const CityViewport = ({
         const chatTxt = resolveChatDisplay(rp.chat, rp.phraseId, pp.lang || 'zh');
         if (chatTxt !== r.chatText) {
           r.chatText = chatTxt;
-          if (r.chatSprite) { r.h.root.remove(r.chatSprite); r.chatSprite.material.map?.dispose(); r.chatSprite.material.dispose(); r.chatSprite = null; }
+          if (r.chatSprite) { r.holder.remove(r.chatSprite); r.chatSprite.material.map?.dispose(); r.chatSprite.material.dispose(); r.chatSprite = null; }
           if (chatTxt) {
             const sp = makeLabelSprite(`💬 ${chatTxt}`, { height: 0.38, bg: 'rgba(255,255,255,0.92)', color: '#0f172a' });
-            sp.position.set(0, 2.75, 0);
-            r.h.root.add(sp);
+            sp.position.set(0, r.driving ? 2.95 : 2.75, 0);
+            r.holder.add(sp);
             r.chatSprite = sp;
           }
         }
         const dx = rp.x - r.x, dz = rp.z - r.z;
         const sp = Math.hypot(dx, dz) / Math.max(dt, 0.001);
-        r.x = lerp(r.x, rp.x, 0.15); r.z = lerp(r.z, rp.z, 0.15); r.ry = rp.ry;
-        r.h.root.position.set(r.x, groundHeightAt(r.x, r.z), r.z);
-        r.h.root.rotation.y = r.ry;
-        r.h.update(dt, Math.min(sp * 0.15, 9));
+        r.x = lerp(r.x, rp.x, 0.18); r.z = lerp(r.z, rp.z, 0.18); r.ry = rp.ry;
+        r.holder.position.set(r.x, groundHeightAt(r.x, r.z), r.z);
+        r.holder.rotation.y = r.ry;
+        r.h.update(dt, r.driving ? 0 : Math.min(sp * 0.15, 9));
       });
-      remotes.forEach((r, id) => { if (!net[id]) { scene.remove(r.h.root); r.h.dispose(); remotes.delete(id); } });
+      remotes.forEach((r, id) => { if (!net[id]) { scene.remove(r.holder); r.h.dispose(); remotes.delete(id); } });
 
       // 车流
       city.cars.forEach((c) => {
@@ -2459,6 +2605,50 @@ const CityViewport = ({
       g.add(buildPlotStructure(pd, cityPlots?.[pd.id] || null, lang));
     });
   }, [cityPlots, lang]);
+
+  // 玩家当前驾驶的 3D 座驾模型同步
+  useEffect(() => {
+    const st = S.current;
+    if (!st) return;
+    if (st.playerVehicle) {
+      st.playerHolder.remove(st.playerVehicle);
+      st.playerVehicle.traverse((o) => {
+        if (o.isMesh) {
+          o.material?.dispose?.();
+        }
+      });
+      st.playerVehicle = null;
+    }
+    if (drivingCarId) {
+      const vm = createPlayerVehicleMesh(drivingCarId);
+      if (vm) {
+        st.playerHolder.add(vm);
+        st.playerVehicle = vm;
+      }
+    }
+  }, [drivingCarId]);
+
+  // 六大核心建筑买断后的 3D 黄金冠冕升级同步
+  useEffect(() => {
+    const st = S.current;
+    if (!st?.crownGroup) return;
+    const g = st.crownGroup;
+    while (g.children.length) {
+      const c = g.children.pop();
+      c.traverse((o) => {
+        if (o.isMesh || o.isSprite) {
+          o.material?.map?.dispose?.();
+          o.material?.dispose?.();
+        }
+      });
+    }
+    BUILDINGS_LIST.forEach((def) => {
+      const upg = buildingUpgrades?.[def.id];
+      if (upg && upg.level >= 1) {
+        g.add(buildLandmarkCrown(def, upg, lang));
+      }
+    });
+  }, [buildingUpgrades, lang]);
 
   // 玩家头顶 3D 聊天气泡
   useEffect(() => {
@@ -2851,6 +3041,7 @@ export default function App() {
       equippedSkin: 'skin_default',
       unlockedVfx: ['vfx_none'],
       equippedVfx: 'vfx_none',
+      bondedPeers: {}, // 跨世羁绊记录：{ [peerId]: { name, myGen, theirGen, reunitedGen } }
     })
   );
 
@@ -2873,8 +3064,11 @@ export default function App() {
       traits: ['T04', 'T20'],
       equippedHeirloom: null,
       housing: 'basement',
+      housingLevel: 1,
       ownsHousing: false,
       ownsNightStall: false,
+      ownedCars: [],
+      drivingCarId: null,
       deathImmuneUsed: false,
       portfolio: { TECH_AI: 0, REAL_ESTATE: 0, CONSUMER: 0, BIOMED: 0 },
       partnerId: null,
@@ -2933,6 +3127,25 @@ export default function App() {
   cityPlotsRef.current = cityPlots;
   useEffect(() => { storage.save('dc_v2_plots', cityPlots); }, [cityPlots]);
 
+  // 六大核心地标产权买断与升级（同步存储在 city_plots 的 bld_<id> 键下，无需额外建表）
+  const [buildingUpgrades, setBuildingUpgrades] = useState(() => storage.load('dc_v2_bld_upg', {}));
+  const buildingUpgradesRef = useRef(buildingUpgrades);
+  buildingUpgradesRef.current = buildingUpgrades;
+  useEffect(() => { storage.save('dc_v2_bld_upg', buildingUpgrades); }, [buildingUpgrades]);
+
+  // 左侧常驻滚动动态（世界时事 + 房间公屏聊天 + 私聊互动）
+  const [feedOpen, setFeedOpen] = useState(true);
+  const [feedInput, setFeedInput] = useState('');
+  const [dmInput, setDmInput] = useState('');
+  const [feedMessages, setFeedMessages] = useState(() => [
+    { id: 'boot', kind: 'event', time: 'LIVE', text: `${WORLD_EVENTS_POOL[initClock.worldYear % WORLD_EVENTS_POOL.length].icon} ${trEntity(WORLD_EVENTS_POOL[initClock.worldYear % WORLD_EVENTS_POOL.length].eventId, storage.load('dc_v2_lang', detectLang()))}` },
+  ]);
+  const appendFeed = useCallback((item) => {
+    const now = new Date();
+    const hm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+    setFeedMessages((prev) => [...prev.slice(-39), { id: uid(), time: hm, ...item }]);
+  }, []);
+
   const [selfChat, setSelfChat] = useState('');
   const [selfPhraseId, setSelfPhraseId] = useState('');
   const [chatInput, setChatInput] = useState('');
@@ -2945,7 +3158,7 @@ export default function App() {
   const [selectedTomb, setSelectedTomb] = useState(null);
   const [selectedPlotId, setSelectedPlotId] = useState(null);
   const [selectedRemote, setSelectedRemote] = useState(null);
-  const [drawer, setDrawer] = useState(null); // 'life' | 'map' | 'wardrobe' | 'online' | 'event' | null
+  const [drawer, setDrawer] = useState(null); // 'life' | 'map' | 'wardrobe' | 'garage' | 'online' | 'event' | null
   const [hoverInfo, setHoverInfo] = useState(null);
   const [toasts, setToasts] = useState([]);
 
@@ -2953,18 +3166,39 @@ export default function App() {
     const id = uid();
     setToasts((prev) => [{ id, text, tone }, ...prev].slice(0, 3));
     setTimeout(() => {
-      setToasts((prev) => prev.filter((t) => t.id !== id));
+      setToasts((prev) => prev.filter((x) => x.id !== id));
     }, 3600);
   }, []);
 
-  const sayBubble = useCallback((text, phraseId = '') => {
-    const clean = text.trim().slice(0, 24);
+  const sayBubble = useCallback((text, phraseId = '', toId = '', toName = '') => {
+    const clean = text.trim().slice(0, 36);
     if (!clean && !phraseId) return;
-    setSelfChat(clean);
+    setSelfChat(clean.slice(0, 24));
     setSelfPhraseId(phraseId);
     clearTimeout(selfChatTimerRef.current);
     selfChatTimerRef.current = setTimeout(() => { setSelfChat(''); setSelfPhraseId(''); }, 4500);
-  }, []);
+    // 同步写入侧栏滚动聊天框并广播给房间
+    const shown = phraseId && QUICK_PHRASES[phraseId] ? (QUICK_PHRASES[phraseId][lang] || clean) : clean;
+    appendFeed({
+      kind: toId ? 'dm' : 'chat',
+      sender: profile.name,
+      flag: myFlag,
+      gen: soulAccount.generation,
+      toName,
+      text: shown,
+      phraseId,
+    });
+    netAdapterRef.current?.sendEvent('CHAT_MSG', {
+      fromId: selfIdRef.current,
+      fromName: profile.name,
+      flag: myFlag,
+      gen: soulAccount.generation,
+      toId,
+      toName,
+      text: clean,
+      phraseId,
+    });
+  }, [appendFeed, lang, myFlag, profile.name, soulAccount.generation]);
 
   const triggerWave = useCallback(() => {
     setWaveNonce((n) => n + 1);
@@ -2972,18 +3206,25 @@ export default function App() {
 
   const hasPersonality = useCallback((pid) => profile.personalities.includes(pid), [profile.personalities]);
 
-  // 实时净资产
+  // 实时净资产（含股票 + 房产精装 + 夜市摊位 + 座驾 + 共创地块 + 买断地标）
   const netWorth = useMemo(() => {
     const stockVal = Object.entries(player.portfolio).reduce((acc, [k, n]) => acc + n * (stocks[k]?.price || 0), 0);
-    const houseVal = player.ownsHousing ? (HOUSING_TIERS.find((h) => h.id === player.housing)?.buyPrice || 0) : 0;
+    const tierObj = HOUSING_TIERS.find((h) => h.id === player.housing);
+    const houseVal = player.ownsHousing ? ((tierObj?.buyPrice || 0) + ((player.housingLevel || 1) - 1) * (tierObj?.upgradeBase || 0)) : 0;
     const stallVal = player.ownsNightStall ? 60000 : 0;
+    const carsVal = (player.ownedCars || []).reduce((acc, cid) => acc + (VEHICLES_CONFIG.find((c) => c.id === cid)?.price || 0), 0);
     const plotsVal = Object.values(cityPlots).reduce((acc, pl) => {
       if (pl?.ownerId !== selfIdRef.current) return acc;
       const pj = PLOT_PROJECTS.find((x) => x.id === pl.projectId);
       return acc + (pj ? pj.cost * (pl.level || 1) : 0);
     }, 0);
-    return Math.floor(player.cash + stockVal + houseVal + stallVal + plotsVal);
-  }, [player.cash, player.portfolio, player.ownsHousing, player.housing, player.ownsNightStall, stocks, cityPlots]);
+    const landmarksVal = Object.entries(buildingUpgrades).reduce((acc, [bid, upg]) => {
+      if (upg?.ownerId !== selfIdRef.current) return acc;
+      const bDef = BUILDINGS_LIST.find((b) => b.id === bid);
+      return acc + (bDef ? bDef.buyoutPrice * (upg.level || 1) : 0);
+    }, 0);
+    return Math.floor(player.cash + stockVal + houseVal + stallVal + carsVal + plotsVal + landmarksVal);
+  }, [player.cash, player.portfolio, player.ownsHousing, player.housing, player.housingLevel, player.ownsNightStall, player.ownedCars, stocks, cityPlots, buildingUpgrades]);
 
   useEffect(() => {
     if (netWorth > player.peakNetWorth) {
@@ -3013,7 +3254,19 @@ export default function App() {
     }
   }, [player, netWorth, currentAspiration, pushToast, lang, t.toastGoalDone, t.karma]);
 
-  // 联网广播（多开浏览器标签页可实时同屏互动、送礼、共创城市地块）
+  // 世界事件切换时自动推送到左侧实况滚动栏
+  const prevFeedEventRef = useRef(activeEvent.eventId);
+  useEffect(() => {
+    if (prevFeedEventRef.current !== activeEvent.eventId) {
+      prevFeedEventRef.current = activeEvent.eventId;
+      appendFeed({
+        kind: 'event',
+        text: `${activeEvent.icon} [${worldYear}${t.yearUnit}] ${trEntity(activeEvent.eventId, lang, activeEvent.headline)}`,
+      });
+    }
+  }, [activeEvent, worldYear, lang, t.yearUnit, appendFeed]);
+
+  // 联网广播（多开浏览器标签页或公网同房间可实时同屏互动、私聊、前世重逢、飙车、买断地标）
   useEffect(() => {
     if (!onlineEnabled) {
       netAdapterRef.current = null;
@@ -3039,18 +3292,71 @@ export default function App() {
           setEventIdx(ck.worldYear % WORLD_EVENTS_POOL.length);
           setStocks(computeSyncedStocks(ck.cycleIdx));
         } else if (msg.type === 'PLOT_UPDATE' && msg.payload?.plotId) {
-          setCityPlots((prev) => ({ ...prev, [msg.payload.plotId]: msg.payload.data }));
-          if (msg.payload.notice) pushToast(msg.payload.notice, 'good');
+          const pid = String(msg.payload.plotId);
+          if (pid.startsWith('bld_')) {
+            const bid = pid.slice(4);
+            setBuildingUpgrades((prev) => ({ ...prev, [bid]: msg.payload.data }));
+          } else {
+            setCityPlots((prev) => ({ ...prev, [pid]: msg.payload.data }));
+          }
+          if (msg.payload.notice) {
+            pushToast(msg.payload.notice, 'good');
+            appendFeed({ kind: 'system', text: msg.payload.notice });
+          }
         } else if (msg.type === 'SYNC_REQ') {
-          if (Object.keys(cityPlotsRef.current).length > 0) {
-            adapter.sendEvent('PLOTS_SNAPSHOT', { plots: cityPlotsRef.current });
+          const combined = { ...cityPlotsRef.current };
+          Object.entries(buildingUpgradesRef.current || {}).forEach(([bid, data]) => {
+            combined[`bld_${bid}`] = data;
+          });
+          if (Object.keys(combined).length > 0) {
+            adapter.sendEvent('PLOTS_SNAPSHOT', { plots: combined });
           }
         } else if (msg.type === 'PLOTS_SNAPSHOT' && msg.payload?.plots) {
-          setCityPlots((prev) => ({ ...msg.payload.plots, ...prev }));
+          const nextPlots = {};
+          const nextBlds = {};
+          Object.entries(msg.payload.plots).forEach(([k, v]) => {
+            if (k.startsWith('bld_')) nextBlds[k.slice(4)] = v;
+            else nextPlots[k] = v;
+          });
+          if (Object.keys(nextPlots).length) setCityPlots((prev) => ({ ...nextPlots, ...prev }));
+          if (Object.keys(nextBlds).length) setBuildingUpgrades((prev) => ({ ...nextBlds, ...prev }));
+        } else if (msg.type === 'CHAT_MSG' && msg.payload) {
+          const pl = msg.payload;
+          if (pl.toId && pl.toId !== selfIdRef.current) return;
+          const txt = resolveChatDisplay(pl.text, pl.phraseId, lang);
+          appendFeed({
+            kind: pl.toId ? 'dm' : 'chat',
+            sender: pl.fromName,
+            flag: pl.flag || '🌐',
+            gen: pl.gen || 1,
+            toName: pl.toName,
+            text: txt,
+          });
+          if (pl.toId === selfIdRef.current) {
+            pushToast(`💌 ${pl.fromName} ${t.dmReceived}: “${txt}”`, 'good');
+          }
+        } else if (msg.type === 'BOND' && msg.payload?.targetId === selfIdRef.current) {
+          const fromId = msg.id;
+          setSoulAccount((s) => ({
+            ...s,
+            bondedPeers: {
+              ...(s.bondedPeers || {}),
+              [fromId]: { name: msg.payload.fromName, myGen: s.generation, theirGen: msg.payload.fromGen || 1, reunitedGen: 0 },
+            },
+          }));
+          setPlayer((p) => ({ ...p, san: Math.min(p.maxSan, p.san + 10) }));
+          pushToast(`🤝 ${msg.payload.fromName} · ${t.partnerToast}`, 'good');
+          appendFeed({ kind: 'system', text: `🤝 ${msg.payload.fromName} ↔ ${profile.name}` });
+        } else if (msg.type === 'REUNION' && msg.payload?.targetId === selfIdRef.current) {
+          setPlayer((p) => ({ ...p, cash: p.cash + 3800, san: Math.min(p.maxSan, p.san + 15) }));
+          setSoulAccount((s) => ({ ...s, totalKarma: s.totalKarma + 15 }));
+          pushToast(`${msg.payload.fromName}: ${t.reunionToast}`, 'good');
+          appendFeed({ kind: 'system', text: `🔮 ${msg.payload.fromName} & ${profile.name} · ${t.reunionTag}` });
         } else if (msg.type === 'GIFT' && msg.payload?.targetId === selfIdRef.current) {
           const amt = msg.payload.amount || 1000;
           setPlayer((p) => ({ ...p, cash: p.cash + amt, san: Math.min(p.maxSan, p.san + 6) }));
           pushToast(`🎁 ${t.toastGotGift}: ${msg.payload.fromName} (+¥${fmt(amt)})`, 'good');
+          appendFeed({ kind: 'system', text: `🎁 ${msg.payload.fromName} → ${profile.name} (+¥${fmt(amt)})` });
         } else if (msg.type === 'GREET' && msg.payload?.targetId === selfIdRef.current) {
           setPlayer((p) => ({ ...p, san: Math.min(p.maxSan, p.san + 4) }));
           pushToast(`👋 ${msg.payload.fromName} ${t.toastGotGreet}`, 'good');
@@ -3060,7 +3366,7 @@ export default function App() {
     netAdapterRef.current = adapter;
     adapter.sendEvent('SYNC_REQ', {});
 
-    // 智能节流：移动/说话/挥手时 220ms 同步，静止时 0 发包（仅每 4 秒轻量心跳保活，大幅节省免费额度）
+    // 智能节流：移动/说话/挥手/开车时 220ms 同步，静止时 0 发包（仅每 4 秒轻量心跳保活）
     let lastSent = { x: NaN, z: NaN, ry: NaN, meta: '', at: 0 };
     const timer = setInterval(() => {
       const now = Date.now();
@@ -3069,7 +3375,7 @@ export default function App() {
       const rz = Number(pos.z.toFixed(2));
       const rry = Number((pos.ry || 0).toFixed(2));
       const sig = `${soulAccount.equippedSkin}_${JSON.stringify(profile.look)}_${player.traits.includes('T20')}`;
-      const meta = `${profile.name}|${myFlag}|${player.age}|${selfChat}|${selfPhraseId}|${waveNonce}|${sig}`;
+      const meta = `${profile.name}|${myFlag}|${player.age}|${soulAccount.generation}|${player.drivingCarId || ''}|${selfChat}|${selfPhraseId}|${waveNonce}|${sig}`;
       const moved = Math.abs(rx - lastSent.x) > 0.08 || Math.abs(rz - lastSent.z) > 0.08 || Math.abs(rry - lastSent.ry) > 0.08;
       const changed = meta !== lastSent.meta;
       const heartbeat = now - lastSent.at >= 4000;
@@ -3079,6 +3385,8 @@ export default function App() {
         name: profile.name,
         flag: myFlag,
         age: player.age,
+        generation: soulAccount.generation,
+        drivingCarId: player.drivingCarId || null,
         aspiration: currentAspiration.name,
         personalities: profile.personalities,
         bio: profile.bio,
@@ -3099,7 +3407,7 @@ export default function App() {
       netAdapterRef.current = null;
       adapter.disconnect();
     };
-  }, [onlineEnabled, roomName, profile, myFlag, soulAccount.equippedSkin, player.age, player.traits, currentAspiration.name, selfChat, selfPhraseId, waveNonce, pushToast]);
+  }, [onlineEnabled, roomName, profile, myFlag, soulAccount.equippedSkin, soulAccount.generation, player.age, player.traits, player.drivingCarId, currentAspiration.name, selfChat, selfPhraseId, waveNonce, lang, t.dmReceived, t.partnerToast, t.reunionToast, t.reunionTag, t.toastGotGift, t.toastGotGreet, pushToast, appendFeed]);
 
   // 快捷键：E 进建筑，ESC 关闭弹窗，M 开地图
   useEffect(() => {
@@ -3153,18 +3461,31 @@ export default function App() {
       if (prev.ownsNightStall || prev.equippedHeirloom === 'H01') passive += Math.floor(4500 * activeEvent.buildingMod.foodMult);
       if (prev.traits.includes('T11')) passive += 1500;
       if (prev.partnerId) passive += 3200;
+      // 跨世挚友 / 在线合伙人羁绊分红
+      const bondCount = Object.keys(soulAccount.bondedPeers || {}).length;
+      if (bondCount > 0) passive += Math.min(bondCount, 4) * 2500;
+      // 共创地块年分红
       Object.values(cityPlotsRef.current || {}).forEach((pl) => {
         if (pl?.ownerId === selfIdRef.current) {
           const pj = PLOT_PROJECTS.find((x) => x.id === pl.projectId);
           if (pj) passive += pj.income * (pl.level || 1);
         }
       });
+      // 六大核心地标买断董事长年分红
+      Object.entries(buildingUpgradesRef.current || {}).forEach(([bid, upg]) => {
+        if (upg?.ownerId === selfIdRef.current) {
+          const bDef = BUILDINGS_LIST.find((b) => b.id === bid);
+          if (bDef) passive += bDef.baseDividend * (upg.level || 1);
+        }
+      });
 
       let nextCash = prev.cash + passive - rentCost;
       if (prev.traits.includes('T14') && nextCash > 0) nextCash = Math.floor(nextCash * 0.85);
 
-      let hpDelta = house.hpRegen + activeEvent.turnDelta.hp;
-      let sanDelta = house.sanRegen + activeEvent.turnDelta.san + (hasPersonality('P_CHEERFUL') ? 3 : 0);
+      const hLvBonus = prev.ownsHousing ? ((prev.housingLevel || 1) - 1) * 4 : 0;
+      const carSanBonus = prev.drivingCarId ? (VEHICLES_CONFIG.find((c) => c.id === prev.drivingCarId)?.sanYearly || 0) : 0;
+      let hpDelta = house.hpRegen + hLvBonus + activeEvent.turnDelta.hp;
+      let sanDelta = house.sanRegen + hLvBonus + carSanBonus + activeEvent.turnDelta.san + (hasPersonality('P_CHEERFUL') ? 3 : 0);
       if (prev.traits.includes('T13') && activeEvent.turnDelta.hp < 0) hpDelta += activeEvent.turnDelta.hp;
       if (prev.traits.includes('T14')) sanDelta += 6;
       if (nextAge > 50) {
@@ -3189,9 +3510,10 @@ export default function App() {
       const ageApMod = nextAge < 35 ? 0 : nextAge < 55 ? -1 : -3;
       const nextMaxAp = Math.max(5, 10 + Math.floor(prev.stats.PHY / 25) + (prev.traits.includes('T04') ? 2 : 0) + ageApMod + activeEvent.turnDelta.ap);
       pushToast(`${nextAge}${t.ageUnit} · ${t.toastPassive} +¥${fmt(passive)} · ${t.toastRent} -¥${fmt(rentCost)}`);
+      appendFeed({ kind: 'system', text: `📅 ${nextAge}${t.ageUnit} · +¥${fmt(passive)} / -¥${fmt(rentCost)}` });
       return { ...prev, age: nextAge, hp: nextHp, san: nextSan, cash: nextCash, ap: nextMaxAp, maxAp: nextMaxAp };
     });
-  }, [player.status, player.traits, player.portfolio, activeEvent, hasPersonality, needsOnboarding, pushToast, t.toastKoi, t.ageUnit, t.toastPassive, t.toastRent]);
+  }, [player.status, player.traits, player.portfolio, soulAccount.bondedPeers, activeEvent, hasPersonality, needsOnboarding, pushToast, appendFeed, t.toastKoi, t.ageUnit, t.toastPassive, t.toastRent]);
 
   // 当前回合阶段与最后 5 秒高风险交易锁
   const turnElapsed = TURN_DURATION_SEC - turnSeconds;
@@ -3362,11 +3684,90 @@ export default function App() {
     if (isBuy) {
       const price = Math.floor(tier.buyPrice * (player.traits.includes('T02') ? 0.85 : 1));
       if (player.cash < price) return pushToast(`${t.toastNeedCash} (¥${fmt(price)})`, 'warn');
-      setPlayer((p) => ({ ...p, cash: p.cash - price, housing: tierId, ownsHousing: true, achievements: [...p.achievements, tierId] }));
+      setPlayer((p) => ({ ...p, cash: p.cash - price, housing: tierId, housingLevel: 1, ownsHousing: true, achievements: [...p.achievements, tierId] }));
       pushToast(`🏡 ${t.toastBoughtHome}: ${tierName}`, 'good');
     } else {
-      setPlayer((p) => ({ ...p, housing: tierId, ownsHousing: false }));
+      setPlayer((p) => ({ ...p, housing: tierId, housingLevel: 1, ownsHousing: false }));
       pushToast(`🔑 ${t.toastRentedHome}: ${tierName}`);
+    }
+  };
+
+  // 房屋室内精装升级 (Lv.1 -> Lv.3，每级每年额外 +4 HP / +4 心态)
+  const handleUpgradeHome = () => {
+    const tier = HOUSING_TIERS.find((x) => x.id === player.housing);
+    const curLv = player.housingLevel || 1;
+    if (!tier || !player.ownsHousing || tier.upgradeBase <= 0 || curLv >= 3) return;
+    const cost = Math.floor(tier.upgradeBase * curLv);
+    if (player.cash < cost) return pushToast(`${t.toastNeedCash} (¥${fmt(cost)})`, 'warn');
+    setPlayer((p) => ({ ...p, cash: p.cash - cost, housingLevel: curLv + 1, san: Math.min(p.maxSan, p.san + 10) }));
+    pushToast(`${t.homeUpgradedToast} (Lv.${curLv + 1})`, 'good');
+  };
+
+  // 购入或上下车切换 3D 座驾
+  const handleBuyOrDriveCar = (carId) => {
+    const cfg = VEHICLES_CONFIG.find((c) => c.id === carId);
+    if (!cfg) return;
+    const owned = (player.ownedCars || []).includes(carId);
+    if (owned) {
+      const isCur = player.drivingCarId === carId;
+      setPlayer((p) => ({ ...p, drivingCarId: isCur ? null : carId }));
+      const cName = trEntity(cfg.id, lang, cfg.name);
+      pushToast(isCur ? `🚶 ${t.carPark}` : `${cfg.icon} ${t.carDriving}: ${cName}`, 'good');
+      return;
+    }
+    if (player.cash < cfg.price) return pushToast(`${t.toastNeedCash} (¥${fmt(cfg.price)})`, 'warn');
+    setPlayer((p) => ({
+      ...p,
+      cash: p.cash - cfg.price,
+      ownedCars: [...(p.ownedCars || []), carId],
+      drivingCarId: carId,
+      san: Math.min(p.maxSan, p.san + 12),
+      stats: { ...p.stats, CHA: p.stats.CHA + cfg.chaBonus },
+    }));
+    const cName = trEntity(cfg.id, lang, cfg.name);
+    pushToast(`🎉 ${cfg.icon} ${cName} (${t.carDriving})`, 'good');
+    appendFeed({ kind: 'system', text: `🏎️ ${profile.name} → ${cfg.icon}${cName}` });
+  };
+
+  // 买断六大核心城市地标产权 & 升级黄金穹顶 (Lv.1 ~ Lv.3，全城实时可见)
+  const handleBuyoutBuilding = (buildingId) => {
+    const def = BUILDINGS_LIST.find((b) => b.id === buildingId);
+    if (!def) return;
+    const cur = buildingUpgrades[buildingId];
+    const bName = trEntity(def.id, lang, def.name);
+    if (!cur) {
+      if (player.cash < def.buyoutPrice) return pushToast(`${t.toastNeedCash} (¥${fmt(def.buyoutPrice)})`, 'warn');
+      const data = { ownerId: selfIdRef.current, ownerName: profile.name, level: 1, updatedAt: Date.now() };
+      setPlayer((p) => ({ ...p, cash: p.cash - def.buyoutPrice, san: Math.min(p.maxSan, p.san + 18) }));
+      setBuildingUpgrades((prev) => ({ ...prev, [buildingId]: data }));
+      const notice = `👑 ${profile.name} → ${def.icon}${bName} Lv.1`;
+      netAdapterRef.current?.sendEvent('PLOT_UPDATE', { plotId: `bld_${buildingId}`, data, notice });
+      pushToast(t.landmarkBoughtToast, 'good');
+      appendFeed({ kind: 'system', text: notice });
+      return;
+    }
+    // 已买断时可继续升级或更高价竞购接盘 (1.25x)
+    if (cur.ownerId === selfIdRef.current) {
+      if (cur.level >= 3) return;
+      const upCost = Math.floor(def.buyoutPrice * 0.75 * cur.level);
+      if (player.cash < upCost) return pushToast(`${t.toastNeedCash} (¥${fmt(upCost)})`, 'warn');
+      const data = { ...cur, ownerName: profile.name, level: cur.level + 1, updatedAt: Date.now() };
+      setPlayer((p) => ({ ...p, cash: p.cash - upCost, san: Math.min(p.maxSan, p.san + 12) }));
+      setBuildingUpgrades((prev) => ({ ...prev, [buildingId]: data }));
+      const notice = `🏛️ ${profile.name} ⬆️ ${def.icon}${bName} Lv.${data.level}`;
+      netAdapterRef.current?.sendEvent('PLOT_UPDATE', { plotId: `bld_${buildingId}`, data, notice });
+      pushToast(`${t.landmarkUpgradedToast} (Lv.${data.level})`, 'good');
+      appendFeed({ kind: 'system', text: notice });
+    } else {
+      const takeoverCost = Math.floor(def.buyoutPrice * (1 + cur.level * 0.35));
+      if (player.cash < takeoverCost) return pushToast(`${t.toastNeedCash} (¥${fmt(takeoverCost)})`, 'warn');
+      const data = { ownerId: selfIdRef.current, ownerName: profile.name, level: cur.level, updatedAt: Date.now() };
+      setPlayer((p) => ({ ...p, cash: p.cash - takeoverCost, san: Math.min(p.maxSan, p.san + 18) }));
+      setBuildingUpgrades((prev) => ({ ...prev, [buildingId]: data }));
+      const notice = `👑 ${profile.name} → ${def.icon}${bName} Lv.${cur.level}`;
+      netAdapterRef.current?.sendEvent('PLOT_UPDATE', { plotId: `bld_${buildingId}`, data, notice });
+      pushToast(t.landmarkBoughtToast, 'good');
+      appendFeed({ kind: 'system', text: notice });
     }
   };
 
@@ -3448,9 +3849,10 @@ export default function App() {
     if (selectedHeirloom === 'H07') { stats.CHA += 15; cash += 18000; }
     if (selectedHeirloom === 'H08') stats.FIN += 25;
 
+    const nextGenNum = soulAccount.generation + 1;
     const nextGens = { ...soulAccount.heirloomGenerations };
     if (selectedHeirloom) nextGens[selectedHeirloom] = (nextGens[selectedHeirloom] || 1) + 1;
-    setSoulAccount((s) => ({ ...s, totalKarma: s.totalKarma + earnedKarma, generation: s.generation + 1, heirloomGenerations: nextGens }));
+    setSoulAccount((s) => ({ ...s, totalKarma: s.totalKarma + earnedKarma, generation: nextGenNum, heirloomGenerations: nextGens }));
 
     const maxAp = 10 + Math.floor(stats.PHY / 25) + (selectedTraits.includes('T04') ? 2 : 0);
     const maxSan = selectedTraits.includes('T15') ? 75 : 100;
@@ -3459,12 +3861,15 @@ export default function App() {
     setPlayer({
       status: 'ALIVE', age: 18, hp: 100, san: maxSan, maxSan, ap: maxAp, maxAp,
       cash, peakNetWorth: cash, stats, traits: selectedTraits, equippedHeirloom: selectedHeirloom,
-      housing: 'basement', ownsHousing: false, ownsNightStall: selectedHeirloom === 'H01',
+      housing: 'basement', housingLevel: 1, ownsHousing: false, ownsNightStall: selectedHeirloom === 'H01',
+      ownedCars: [], drivingCarId: null,
       deathImmuneUsed: false, portfolio, partnerId: null, completedGoals: [],
       counters: { startupWins: 0, contracts: 0, flowers: 0 },
-      achievements: [`gen_${soulAccount.generation + 1}`], causeOfDeath: '',
+      achievements: [`gen_${nextGenNum}`], causeOfDeath: '',
     });
-    pushToast(`🌀 ${t.genPrefix}${soulAccount.generation + 1}${t.genSuffix} ${t.toastRebirth}`, 'good');
+    const notice = `🌀 ${profile.name} (${t.genPrefix}${nextGenNum}${t.genSuffix}) ${t.toastRebirth}`;
+    pushToast(notice, 'good');
+    appendFeed({ kind: 'system', text: notice });
   };
 
   // ---------------- 共创城市建造 & 联网玩家互动 ----------------
@@ -3540,20 +3945,55 @@ export default function App() {
 
   const handleGreetRemote = (rp) => {
     triggerWave();
-    sayBubble(QUICK_PHRASES.Q_HI[lang] || '👋', 'Q_HI');
+    sayBubble(QUICK_PHRASES.Q_HI[lang] || '👋', 'Q_HI', rp.id, rp.name);
     netAdapterRef.current?.sendEvent('GREET', { targetId: rp.id, fromName: profile.name });
     setPlayer((p) => ({ ...p, san: Math.min(p.maxSan, p.san + 4) }));
     pushToast(`👋 ${t.toastGreeted} ${rp.name}`, 'good');
-    setSelectedRemote(null);
   };
 
   const handleGiftRemote = (rp, amount = 1000) => {
     if (player.cash < amount) return pushToast(t.toastNeedCash, 'warn');
     setPlayer((p) => ({ ...p, cash: p.cash - amount, san: Math.min(p.maxSan, p.san + 6) }));
     netAdapterRef.current?.sendEvent('GIFT', { targetId: rp.id, fromName: profile.name, amount });
-    sayBubble(`🎁 ¥${fmt(amount)}!`);
+    sayBubble(`🎁 ¥${fmt(amount)}!`, '', rp.id, rp.name);
     pushToast(`🎁 ${t.toastGifted} ${rp.name} (¥${fmt(amount)})`, 'good');
-    setSelectedRemote(null);
+  };
+
+  // 与在线玩家缔结跨世挚友/合伙人羁绊（轮回后重逢可触发宿命相认奖励）
+  const handleBondRemote = (rp) => {
+    setSoulAccount((s) => ({
+      ...s,
+      bondedPeers: {
+        ...(s.bondedPeers || {}),
+        [rp.id]: { name: rp.name, myGen: s.generation, theirGen: rp.generation || 1, reunitedGen: 0 },
+      },
+    }));
+    setPlayer((p) => ({ ...p, san: Math.min(p.maxSan, p.san + 10) }));
+    netAdapterRef.current?.sendEvent('BOND', {
+      targetId: rp.id,
+      fromName: profile.name,
+      fromGen: soulAccount.generation,
+    });
+    sayBubble(QUICK_PHRASES.Q_FRIEND[lang] || '🤝', 'Q_FRIEND', rp.id, rp.name);
+    pushToast(t.partnerToast, 'good');
+  };
+
+  // 下一世与上一世还在（或同样转世）的故人宿命重逢相认
+  const handleReunionRemote = (rp) => {
+    const bond = soulAccount.bondedPeers?.[rp.id];
+    if (!bond) return;
+    setSoulAccount((s) => ({
+      ...s,
+      totalKarma: s.totalKarma + 15,
+      bondedPeers: {
+        ...(s.bondedPeers || {}),
+        [rp.id]: { name: rp.name, myGen: s.generation, theirGen: rp.generation || 1, reunitedGen: s.generation },
+      },
+    }));
+    setPlayer((p) => ({ ...p, cash: p.cash + 3800, san: Math.min(p.maxSan, p.san + 15) }));
+    netAdapterRef.current?.sendEvent('REUNION', { targetId: rp.id, fromName: profile.name });
+    pushToast(t.reunionToast, 'good');
+    appendFeed({ kind: 'system', text: `🔮 ${profile.name} & ${rp.name} · ${t.reunionTag}` });
   };
 
   // 90秒倒计时格式化 (MM:SS) 与三阶段显示
@@ -3596,6 +4036,8 @@ export default function App() {
         remotePlayersRef={remotePlayersRef}
         uiBlocked={uiBlocked}
         cityPlots={cityPlots}
+        buildingUpgrades={buildingUpgrades}
+        drivingCarId={player.drivingCarId}
         selfChat={resolveChatDisplay(selfChat, selfPhraseId, lang)}
         waveNonce={waveNonce}
         lang={lang}
@@ -3617,6 +4059,101 @@ export default function App() {
           {hoverInfo.label}
         </div>
       )}
+
+      {/* ==================== 左侧常驻：世界时事与房间实时滚动聊天框 ==================== */}
+      <div className="fixed top-4 left-4 z-20 pointer-events-auto">
+        {!feedOpen ? (
+          <button
+            onClick={() => setFeedOpen(true)}
+            className="px-3.5 py-2 rounded-full bg-slate-900/80 hover:bg-slate-900/95 backdrop-blur-md border border-white/15 shadow-lg text-xs font-medium text-slate-100 cursor-pointer flex items-center gap-1.5"
+          >
+            <span>{t.feedExpand}</span>
+            <span className="px-1.5 py-0.2 rounded-full bg-emerald-500/25 text-emerald-300 text-[10px] font-mono">{peerList.length + 1}</span>
+          </button>
+        ) : (
+          <div className="w-[268px] rounded-2xl bg-slate-900/75 backdrop-blur-md border border-white/15 shadow-2xl overflow-hidden flex flex-col">
+            <div className="px-3 py-2 border-b border-white/10 flex items-center justify-between text-[11px]">
+              <div className="flex items-center gap-1.5 font-semibold text-slate-200 truncate">
+                <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shrink-0" />
+                <span className="truncate">{t.feedTitle}</span>
+              </div>
+              <button
+                onClick={() => setFeedOpen(false)}
+                className="text-slate-400 hover:text-white text-[10px] px-1.5 py-0.5 rounded bg-white/5 cursor-pointer shrink-0"
+              >
+                {t.feedCollapse}
+              </button>
+            </div>
+
+            {/* 滚动消息列表（最新世界时事 + 房间公屏 + 私信） */}
+            <div className="max-h-44 overflow-y-auto px-3 py-2 space-y-1.5 text-[11px]">
+              {feedMessages.slice(-18).map((m) => (
+                <div key={m.id} className="leading-snug break-words">
+                  {m.kind === 'event' ? (
+                    <div className="px-2 py-1 rounded-lg bg-amber-500/15 border border-amber-400/30 text-amber-200 font-medium">
+                      {m.text}
+                    </div>
+                  ) : m.kind === 'dm' ? (
+                    <div className="px-2 py-1 rounded-lg bg-purple-500/20 border border-purple-400/35 text-purple-200">
+                      <span className="font-semibold">💌 {m.sender}</span>
+                      {m.toName ? <span className="opacity-75"> → {m.toName}</span> : null}
+                      <span>: {m.text}</span>
+                    </div>
+                  ) : m.kind === 'system' ? (
+                    <div className="text-emerald-300/90 text-[10px]">{m.text}</div>
+                  ) : (
+                    <div className="text-slate-200">
+                      <span className="text-sky-300 font-semibold">{m.flag || '🌐'}{m.sender}{m.gen > 1 ? `(G${m.gen})` : ''}</span>
+                      <span className="text-slate-400">: </span>
+                      <span>{m.phraseId ? resolveChatDisplay(m.text, m.phraseId, lang) : m.text}</span>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+
+            {/* 快捷表情一句话 + 输入框直发 */}
+            <div className="px-2.5 pt-1 pb-2 border-t border-white/10 space-y-1.5 bg-slate-950/40">
+              <div className="flex gap-1 overflow-x-auto no-scrollbar">
+                {Object.entries(QUICK_PHRASES).slice(0, 4).map(([pid, map]) => (
+                  <button
+                    key={pid}
+                    onClick={() => sayBubble(map[lang] || map.en, pid)}
+                    className="px-2 py-0.5 rounded-full bg-white/10 hover:bg-sky-500/30 text-[10px] text-slate-200 whitespace-nowrap cursor-pointer transition"
+                  >
+                    {map[lang] || map.en}
+                  </button>
+                ))}
+              </div>
+              <div className="flex gap-1.5">
+                <input
+                  value={feedInput}
+                  onChange={(e) => setFeedInput(e.target.value.slice(0, 32))}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && feedInput.trim()) {
+                      sayBubble(feedInput);
+                      setFeedInput('');
+                    }
+                  }}
+                  placeholder={t.feedInputPh}
+                  className="flex-1 min-w-0 px-2.5 py-1 rounded-xl bg-slate-950/90 border border-white/15 text-[11px] text-white focus:outline-none focus:border-sky-400"
+                />
+                <button
+                  onClick={() => {
+                    if (feedInput.trim()) {
+                      sayBubble(feedInput);
+                      setFeedInput('');
+                    }
+                  }}
+                  className="px-2.5 py-1 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-bold text-[11px] cursor-pointer shrink-0"
+                >
+                  {t.send}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
 
       {/* ==================== 顶部居中：全服同步 90s 三阶段时钟 & 时事胶囊 ==================== */}
       <div className="fixed top-4 left-1/2 -translate-x-1/2 z-20 flex items-center gap-2 pointer-events-none">
@@ -3665,14 +4202,14 @@ export default function App() {
 
         <button
           onClick={() => setDrawer((d) => (d === 'event' ? null : 'event'))}
-          className="pointer-events-auto flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-slate-900/75 hover:bg-slate-900/90 backdrop-blur-md border border-white/15 shadow-lg text-xs text-slate-100 transition cursor-pointer max-w-[260px]"
+          className="pointer-events-auto flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-slate-900/75 hover:bg-slate-900/90 backdrop-blur-md border border-white/15 shadow-lg text-xs text-slate-100 transition cursor-pointer max-w-[240px]"
         >
           <span>{activeEvent.icon}</span>
           <span className="truncate font-medium">{trEntity(activeEvent.eventId, lang, activeEvent.headline)}</span>
         </button>
       </div>
 
-      {/* ==================== 右上角：语言切换 + 4个极简图标入口 ==================== */}
+      {/* ==================== 右上角：语言切换 + 车库 + 4个极简图标入口 ==================== */}
       <div className="fixed top-4 right-4 z-20 flex items-center gap-2 pointer-events-auto">
         <button
           onClick={() => {
@@ -3683,6 +4220,19 @@ export default function App() {
           title="切换界面语言 / Switch Language"
         >
           {myFlag} {LANGUAGES.find((l) => l.code === lang)?.label}
+        </button>
+        <button
+          onClick={() => setDrawer((d) => (d === 'garage' ? null : 'garage'))}
+          title={t.garageBtn}
+          className={`px-3 py-2 rounded-full backdrop-blur-md border shadow-lg text-xs font-semibold transition cursor-pointer flex items-center gap-1 ${
+            drawer === 'garage'
+              ? 'bg-amber-400 text-slate-950 border-amber-300'
+              : player.drivingCarId
+              ? 'bg-emerald-500/25 text-emerald-200 border-emerald-400/40 hover:bg-emerald-500/35'
+              : 'bg-slate-900/75 hover:bg-slate-900/95 text-slate-200 border-white/15'
+          }`}
+        >
+          <span>{player.drivingCarId ? (VEHICLES_CONFIG.find((c) => c.id === player.drivingCarId)?.icon || '🚗') : '🚗'}</span>
         </button>
         {[
           { id: 'life', icon: IconUser, label: t.life },
@@ -3742,13 +4292,13 @@ export default function App() {
         </button>
       )}
 
-      {/* ==================== 左下角：模拟人生式极简市民卡 ==================== */}
+      {/* ==================== 左下角：模拟人生式极简市民卡（含一键上下车切换） ==================== */}
       <div className="fixed bottom-4 left-4 z-20 pointer-events-auto">
         <div className="w-[272px] rounded-3xl bg-slate-900/80 backdrop-blur-md border border-white/15 shadow-2xl p-3.5">
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center justify-between gap-1.5">
             <button
               onClick={() => setDrawer('life')}
-              className="flex items-center gap-2.5 text-left group cursor-pointer min-w-0"
+              className="flex items-center gap-2 text-left group cursor-pointer min-w-0"
               title={t.life}
             >
               <div
@@ -3758,21 +4308,45 @@ export default function App() {
                 <div className="w-3 h-3 rotate-45 rounded-[2px]" style={{ backgroundColor: moodColor(player.san, player.maxSan) }} />
               </div>
               <div className="min-w-0">
-                <div className="flex items-center gap-1.5">
+                <div className="flex items-center gap-1">
                   <span className="font-bold text-sm text-white truncate group-hover:text-sky-300 transition">{profile.name}</span>
-                  <span className="text-xs text-slate-400 shrink-0">{player.age}{t.ageUnit}</span>
+                  <span className="text-[11px] text-slate-400 shrink-0">{player.age}{t.ageUnit}</span>
                 </div>
                 <div className="text-xs font-mono font-semibold text-amber-300">¥{fmt(player.cash)}</div>
               </div>
             </button>
 
-            <button
-              onClick={handleOvertime}
-              className="px-2.5 py-1.5 rounded-xl bg-white/5 hover:bg-amber-500/20 border border-white/10 text-[11px] text-amber-300 flex items-center gap-1 transition cursor-pointer shrink-0"
-              title="+4 AP / -15 HP & SAN"
-            >
-              <IconCoffee className="w-3.5 h-3.5" /> +4 AP
-            </button>
+            <div className="flex items-center gap-1 shrink-0">
+              {(player.ownedCars || []).length > 0 ? (
+                <button
+                  onClick={() => {
+                    const nextCar = player.drivingCarId ? null : player.ownedCars[player.ownedCars.length - 1];
+                    setPlayer((p) => ({ ...p, drivingCarId: nextCar }));
+                  }}
+                  className={`px-2 py-1.5 rounded-xl border text-[11px] font-semibold cursor-pointer transition ${
+                    player.drivingCarId ? 'bg-emerald-500/25 border-emerald-400/50 text-emerald-200' : 'bg-white/5 border-white/10 text-slate-300 hover:bg-white/15'
+                  }`}
+                  title={t.garageBtn}
+                >
+                  {player.drivingCarId ? '🚘' : '🚶'}
+                </button>
+              ) : (
+                <button
+                  onClick={() => setDrawer('garage')}
+                  className="px-2 py-1.5 rounded-xl bg-white/5 hover:bg-white/15 border border-white/10 text-[11px] text-slate-300 cursor-pointer"
+                  title={t.garageBtn}
+                >
+                  🚗
+                </button>
+              )}
+              <button
+                onClick={handleOvertime}
+                className="px-2 py-1.5 rounded-xl bg-white/5 hover:bg-amber-500/20 border border-white/10 text-[11px] text-amber-300 flex items-center gap-1 transition cursor-pointer"
+                title="+4 AP / -15 HP & SAN"
+              >
+                <IconCoffee className="w-3.5 h-3.5" /> +4
+              </button>
+            </div>
           </div>
 
           {/* 极简三色进度条：健康 / 心态 / 行动点 */}
@@ -4279,7 +4853,57 @@ export default function App() {
         </ModalShell>
       )}
 
-      {/* ==================== 六大建筑交互弹窗 ==================== */}
+      {/* ==================== 抽屉 6：潮玩车行与我的座驾车库 ==================== */}
+      {drawer === 'garage' && (
+        <ModalShell
+          title={`🚗 ${t.garageTitle}`}
+          subtitle={`${t.cash} ¥${fmt(player.cash)} · ${t.garageSub}`}
+          onClose={() => setDrawer(null)}
+          maxWidth="max-w-xl"
+        >
+          <div className="grid sm:grid-cols-2 gap-3">
+            {VEHICLES_CONFIG.map((car) => {
+              const owned = (player.ownedCars || []).includes(car.id);
+              const driving = player.drivingCarId === car.id;
+              return (
+                <div
+                  key={car.id}
+                  className={`p-4 rounded-2xl border flex flex-col justify-between gap-3 transition ${
+                    driving ? 'bg-emerald-500/15 border-emerald-400' : owned ? 'bg-sky-500/10 border-sky-400/40' : 'bg-white/5 border-white/10'
+                  }`}
+                >
+                  <div>
+                    <div className="flex items-center justify-between">
+                      <span className="text-base font-bold text-white flex items-center gap-1.5">
+                        <span className="text-xl">{car.icon}</span>
+                        <span>{trEntity(car.id, lang, car.name)}</span>
+                      </span>
+                      <span className="w-3.5 h-3.5 rounded-full border border-white/40" style={{ backgroundColor: car.color }} />
+                    </div>
+                    <div className="text-xs text-slate-300 mt-1.5 leading-relaxed">
+                      {trEntity(`${car.id}_desc`, lang, '')}
+                    </div>
+                  </div>
+                  <button
+                    onClick={() => handleBuyOrDriveCar(car.id)}
+                    className={`w-full py-2 rounded-xl font-bold text-xs cursor-pointer transition ${
+                      driving
+                        ? 'bg-emerald-400 hover:bg-emerald-300 text-slate-950'
+                        : owned
+                        ? 'bg-sky-500 hover:bg-sky-400 text-slate-950'
+                        : 'bg-amber-400 hover:bg-amber-300 text-slate-950'
+                    }`}
+                  >
+                    {driving ? `🚶 ${t.carPark}` : owned ? `🚘 ${t.carDriveNow}` : `¥${fmt(car.price)}`}
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        </ModalShell>
+      )}
+
+      {/* ==================== 六大建筑交互弹窗（含房屋精装升级 + 地标产权买断与黄金穹顶升级） ==================== */}
       {activeBuilding && player.status === 'ALIVE' && (
         <ModalShell
           title={`${BUILDINGS_LIST.find((b) => b.id === activeBuilding)?.icon} ${trEntity(activeBuilding, lang, BUILDINGS_LIST.find((b) => b.id === activeBuilding)?.name)}`}
@@ -4403,12 +5027,20 @@ export default function App() {
             <div className="space-y-2.5">
               {HOUSING_TIERS.map((tier) => {
                 const cur = player.housing === tier.id;
+                const hLv = cur && player.ownsHousing ? (player.housingLevel || 1) : 1;
+                const bonus = cur && player.ownsHousing ? (hLv - 1) * 4 : 0;
+                const upCost = tier.upgradeBase * hLv;
                 return (
                   <div key={tier.id} className={`p-3.5 rounded-2xl border ${cur ? 'bg-cyan-500/15 border-cyan-400' : 'bg-white/5 border-white/10'}`}>
                     <div className="flex items-center justify-between gap-2">
                       <div>
-                        <div className="font-semibold text-sm text-white">{trEntity(tier.id, lang, tier.name)} {cur && <span className="text-xs text-cyan-300">({t.currentTag})</span>}</div>
-                        <div className="text-xs text-slate-400 mt-0.5">{tier.hpRegen >= 0 ? `+${tier.hpRegen}` : tier.hpRegen} HP / {tier.sanRegen >= 0 ? `+${tier.sanRegen}` : tier.sanRegen} SAN</div>
+                        <div className="font-semibold text-sm text-white flex items-center gap-1.5">
+                          <span>{trEntity(tier.id, lang, tier.name)}</span>
+                          {cur && <span className="text-xs text-cyan-300">({t.currentTag}{player.ownsHousing ? ` · ${t.homeLvLabel} Lv.${hLv}` : ''})</span>}
+                        </div>
+                        <div className="text-xs text-slate-400 mt-0.5">
+                          {tier.hpRegen + bonus >= 0 ? `+${tier.hpRegen + bonus}` : tier.hpRegen + bonus} {t.hp} / {tier.sanRegen + bonus >= 0 ? `+${tier.sanRegen + bonus}` : tier.sanRegen + bonus} {t.san}
+                        </div>
                       </div>
                       <div className="flex gap-1.5 shrink-0">
                         {!cur && (
@@ -4418,8 +5050,17 @@ export default function App() {
                         )}
                         {tier.buyPrice > 0 && !(cur && player.ownsHousing) && (
                           <button onClick={() => handleApartment(tier.id, true)} className="px-2.5 py-1.5 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold text-xs cursor-pointer">
-                            {t.buyBtn} ¥{fmt(tier.buyPrice)}
+                            {t.buyBtn} ¥{fmt(Math.floor(tier.buyPrice * (player.traits.includes('T02') ? 0.85 : 1)))}
                           </button>
+                        )}
+                        {cur && player.ownsHousing && tier.upgradeBase > 0 && (
+                          hLv < 3 ? (
+                            <button onClick={handleUpgradeHome} className="px-2.5 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-xs cursor-pointer">
+                              {t.homeUpgradeBtn} ¥{fmt(upCost)}
+                            </button>
+                          ) : (
+                            <span className="px-2.5 py-1.5 rounded-xl bg-emerald-500/20 text-emerald-300 text-xs font-semibold">{t.homeMaxLv}</span>
+                          )
                         )}
                       </div>
                     </div>
@@ -4428,6 +5069,52 @@ export default function App() {
               })}
             </div>
           )}
+
+          {/* 所有六大核心建筑底部通用：地标产权买断与 3D 黄金冠冕升级 */}
+          {(() => {
+            const bDef = BUILDINGS_LIST.find((b) => b.id === activeBuilding);
+            if (!bDef) return null;
+            const upg = buildingUpgrades[activeBuilding];
+            const isMine = upg?.ownerId === selfIdRef.current;
+            const lv = upg?.level || 0;
+            const nextCost = !upg
+              ? bDef.buyoutPrice
+              : isMine
+              ? Math.floor(bDef.buyoutPrice * 0.75 * lv)
+              : Math.floor(bDef.buyoutPrice * (1 + lv * 0.35));
+            return (
+              <div className="mt-4 pt-4 border-t border-white/10">
+                <div className="p-3.5 rounded-2xl bg-gradient-to-r from-amber-500/15 to-yellow-500/5 border border-amber-400/35 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="text-xs font-bold text-amber-200">{t.buyoutTitle}</div>
+                    {upg && (
+                      <span className="px-2 py-0.5 rounded-full bg-amber-400/20 text-amber-200 text-[11px] font-semibold">
+                        👑 {t.landmarkOwner}: {upg.ownerName} (Lv.{lv})
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-[11px] text-slate-300 leading-relaxed">{t.buyoutDesc}</p>
+                  <div className="flex items-center justify-between gap-2 pt-1">
+                    <span className="text-xs text-emerald-300 font-mono">
+                      {t.landmarkIncome}: +¥{fmt(bDef.baseDividend * Math.max(1, lv))}/{t.yearUnit || 'yr'}
+                    </span>
+                    {isMine && lv >= 3 ? (
+                      <span className="px-3 py-1.5 rounded-xl bg-amber-400/25 text-amber-200 font-bold text-xs">
+                        ✨ {t.landmarkMax}
+                      </span>
+                    ) : (
+                      <button
+                        onClick={() => handleBuyoutBuilding(activeBuilding)}
+                        className="px-3.5 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-xs cursor-pointer"
+                      >
+                        {isMine ? `${t.landmarkUpgradeBtn} Lv.${lv + 1}` : t.buyoutBtn} (¥{fmt(nextCost)})
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
         </ModalShell>
       )}
 
@@ -4522,30 +5209,107 @@ export default function App() {
         );
       })()}
 
-      {/* ==================== 在线玩家点击互动弹窗 ==================== */}
-      {selectedRemote && player.status === 'ALIVE' && (
-        <ModalShell
-          title={`${selectedRemote.flag || '🌐'} ${selectedRemote.name} · ${selectedRemote.age}${t.ageUnit}`}
-          subtitle={`${selectedRemote.aspiration || ''} · “${selectedRemote.bio || ''}”`}
-          onClose={() => setSelectedRemote(null)}
-          maxWidth="max-w-sm"
-        >
-          <div className="space-y-2.5">
-            <button
-              onClick={() => handleGreetRemote(selectedRemote)}
-              className="w-full py-2.5 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-bold text-xs cursor-pointer"
-            >
-              👋 {t.greet}
-            </button>
-            <button
-              onClick={() => handleGiftRemote(selectedRemote, 1000)}
-              className="w-full py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-xs cursor-pointer"
-            >
-              🎁 {t.gift}
-            </button>
-          </div>
-        </ModalShell>
-      )}
+      {/* ==================== 在线玩家深度互动 & 私聊 & 跨世故人重逢对话框 ==================== */}
+      {selectedRemote && player.status === 'ALIVE' && (() => {
+        const rp = remotePeers[selectedRemote.id] || selectedRemote;
+        const bond = soulAccount.bondedPeers?.[rp.id];
+        const theirGen = rp.generation || 1;
+        const isPastLifeReunion = bond && (soulAccount.generation > (bond.myGen || 1) || theirGen > (bond.theirGen || 1)) && bond.reunitedGen !== soulAccount.generation;
+        const dmHistory = feedMessages.filter(
+          (m) => (m.kind === 'dm' || m.kind === 'chat') && (m.sender === rp.name || (m.sender === profile.name && m.toName === rp.name))
+        ).slice(-6);
+
+        return (
+          <ModalShell
+            title={`${rp.flag || '🌐'} ${rp.name} · ${rp.age}${t.ageUnit} (${t.genPrefix}${theirGen}${t.genSuffix})`}
+            subtitle={`${rp.aspiration || ''}${rp.bio ? ` · “${rp.bio}”` : ''}`}
+            onClose={() => setSelectedRemote(null)}
+            maxWidth="max-w-md"
+          >
+            <div className="space-y-3">
+              {/* 跨世故人重逢彩蛋横幅 */}
+              {isPastLifeReunion && (
+                <div className="p-3 rounded-2xl bg-gradient-to-r from-purple-500/25 to-pink-500/20 border border-purple-400/50 space-y-2">
+                  <div className="text-xs font-bold text-purple-200">{t.reunionTag}</div>
+                  <p className="text-[11px] text-slate-200 leading-relaxed">{t.reunionSub}</p>
+                  <button
+                    onClick={() => handleReunionRemote(rp)}
+                    className="w-full py-2 rounded-xl bg-purple-400 hover:bg-purple-300 text-slate-950 font-bold text-xs cursor-pointer"
+                  >
+                    {t.reunionBtn}
+                  </button>
+                </div>
+              )}
+
+              {/* 与该玩家的实时对话记录 */}
+              <div className="p-3 rounded-2xl bg-slate-950/70 border border-white/10 space-y-1.5 max-h-36 overflow-y-auto text-xs">
+                {dmHistory.length === 0 ? (
+                  <div className="text-slate-500 text-center py-2">{t.dmInputPh}</div>
+                ) : (
+                  dmHistory.map((m) => (
+                    <div key={m.id} className={m.sender === profile.name ? 'text-right text-sky-300' : 'text-left text-emerald-300'}>
+                      <span className="font-semibold">{m.sender}: </span>
+                      <span className="text-slate-100">{m.text}</span>
+                    </div>
+                  ))
+                )}
+              </div>
+
+              {/* 私聊快捷输入框 */}
+              <div className="flex gap-1.5">
+                <input
+                  value={dmInput}
+                  onChange={(e) => setDmInput(e.target.value.slice(0, 32))}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && dmInput.trim()) {
+                      sayBubble(dmInput, '', rp.id, rp.name);
+                      setDmInput('');
+                    }
+                  }}
+                  placeholder={t.dmInputPh}
+                  className="flex-1 px-3 py-2 rounded-xl bg-slate-950 border border-white/15 text-xs text-white focus:outline-none focus:border-sky-400"
+                />
+                <button
+                  onClick={() => {
+                    if (dmInput.trim()) {
+                      sayBubble(dmInput, '', rp.id, rp.name);
+                      setDmInput('');
+                    }
+                  }}
+                  className="px-3 py-2 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-bold text-xs cursor-pointer"
+                >
+                  {t.dmSend}
+                </button>
+              </div>
+
+              {/* 互动动作按钮组 */}
+              <div className="grid grid-cols-2 gap-2 pt-1">
+                <button
+                  onClick={() => handleGreetRemote(rp)}
+                  className="py-2 rounded-xl bg-white/10 hover:bg-white/20 text-white font-semibold text-xs cursor-pointer"
+                >
+                  👋 {t.greet}
+                </button>
+                <button
+                  onClick={() => handleGiftRemote(rp, 1000)}
+                  className="py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-xs cursor-pointer"
+                >
+                  🎁 {t.gift}
+                </button>
+              </div>
+
+              {!bond && (
+                <button
+                  onClick={() => handleBondRemote(rp)}
+                  className="w-full py-2.5 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/35 border border-emerald-400/40 text-emerald-200 font-bold text-xs cursor-pointer"
+                >
+                  {t.partnerInvite}
+                </button>
+              )}
+            </div>
+          </ModalShell>
+        );
+      })()}
 
       {/* ==================== 首次入城 · 专属初始角色创建大厅 ==================== */}
       {needsOnboarding && (
