@@ -534,6 +534,7 @@ function makeLabelSprite(text, opts = {}) {
 function clayMat(color, opts = {}) {
   return new THREE.MeshPhysicalMaterial({
     color: color ?? '#ffffff',
+    map: opts.map ?? null,
     vertexColors: opts.vertexColors ?? false,
     roughness: opts.roughness ?? 0.42,
     metalness: opts.metalness ?? 0.02,
@@ -547,6 +548,9 @@ function clayMat(color, opts = {}) {
     opacity: opts.opacity ?? 1,
     side: opts.side ?? THREE.FrontSide,
     flatShading: opts.flatShading ?? false,
+    polygonOffset: opts.polygonOffset ?? false,
+    polygonOffsetFactor: opts.polygonOffsetFactor ?? 0,
+    polygonOffsetUnits: opts.polygonOffsetUnits ?? 0,
   });
 }
 
@@ -699,12 +703,22 @@ function createSkyMaterial() {
 
 // 高饱和微缩潮玩材质库（Nintendo / Pop-Mart 饱和糖果粘土质感）
 function createMaterialLibrary() {
+  const grassWorldTex = makeNoiseTexture(3);
+  grassWorldTex.repeat.set(72, 72);
+  const grassBlockTex = makeNoiseTexture(5);
+  grassBlockTex.repeat.set(4, 4);
+  const sidewalkTex = makeTileTexture(2, 11, 0.11);
+  sidewalkTex.repeat.set(14, 14);
+  const pavingTex = makeTileTexture(3, 17, 0.12);
+  pavingTex.repeat.set(11, 11);
+
   return {
-    grass: clayMat('#4cb95c', { roughness: 0.68, clearcoat: 0.18 }),
+    grassWorld: clayMat('#4cb95c', { map: grassWorldTex, roughness: 0.68, clearcoat: 0.18 }),
+    grass: clayMat('#4cb95c', { map: grassBlockTex, roughness: 0.68, clearcoat: 0.18 }),
     asphalt: clayMat('#465368', { roughness: 0.58, clearcoat: 0.25 }),
-    sidewalk: clayMat('#f4dcb8', { roughness: 0.45, clearcoat: 0.38 }),
-    paving: clayMat('#f2c89b', { roughness: 0.42, clearcoat: 0.42 }),
-    marking: clayMat('#ffffff', { roughness: 0.35, clearcoat: 0.45 }),
+    sidewalk: clayMat('#f4dcb8', { map: sidewalkTex, roughness: 0.45, clearcoat: 0.38 }),
+    paving: clayMat('#f2c89b', { map: pavingTex, roughness: 0.42, clearcoat: 0.42 }),
+    marking: clayMat('#ffffff', { roughness: 0.35, clearcoat: 0.45, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 }),
     curb: clayMat('#e2be94', { roughness: 0.48, clearcoat: 0.35 }),
     wall: clayMat('#ffffff', { vertexColors: true, roughness: 0.4, clearcoat: 0.48 }),
     roof: clayMat('#ffffff', { vertexColors: true, roughness: 0.32, clearcoat: 0.65 }),
@@ -752,6 +766,63 @@ const LAMP_ARCH_GEO = new THREE.TubeGeometry(
 );
 const BENCH_PLANK_GEO = capsuleGeo(0.14, 2.1, 12).rotateZ(Math.PI / 2);
 
+// 全局共享几何体：替换单个模型时不可释放（否则会导致其他模型丢失顶点数据而“破裂”）
+const SHARED_GEOS = new Set([UNIT_BOX, HIP_ROOF_GEO, CYL_GEO, CYL6_GEO, ICO_GEO, CONE_GEO, SPHERE_GEO, LAMP_ARCH_GEO, BENCH_PLANK_GEO]);
+const FLOWER_COLORS = ['#f472b6', '#fde047', '#ffffff', '#c084fc', '#fb7185', '#fdba74'];
+
+// 安全释放单个模型（仅释放其独有的几何体 / 材质 / 贴图）
+function disposeObject(root) {
+  root.traverse((o) => {
+    if (o.isMesh || o.isPoints || o.isSprite) {
+      if (!o.isSprite && o.geometry && !SHARED_GEOS.has(o.geometry)) o.geometry.dispose();
+      const mats = Array.isArray(o.material) ? o.material : [o.material];
+      mats.forEach((m) => { if (!m) return; m.map?.dispose?.(); m.dispose?.(); });
+    }
+  });
+}
+
+// 程序化铺装 / 草地纹理（浅色调，与材质底色相乘）
+function makeTileTexture(cells = 2, seed = 1, grout = 0.13) {
+  const rnd = mulberry32(seed);
+  const S = 128;
+  const c = makeCanvas(S, S);
+  const ctx = c.getContext('2d');
+  const cw = S / cells;
+  for (let y = 0; y < cells; y++) {
+    for (let x = 0; x < cells; x++) {
+      const v = Math.floor(236 + rnd() * 19);
+      ctx.fillStyle = `rgb(${v},${v},${v})`;
+      ctx.fillRect(x * cw, y * cw, cw, cw);
+    }
+  }
+  ctx.strokeStyle = `rgba(90,70,50,${grout})`;
+  ctx.lineWidth = 3;
+  for (let k = 0; k <= cells; k++) {
+    ctx.beginPath(); ctx.moveTo(k * cw, 0); ctx.lineTo(k * cw, S); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(0, k * cw); ctx.lineTo(S, k * cw); ctx.stroke();
+  }
+  const tex = srgb(new THREE.CanvasTexture(c));
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.anisotropy = 4;
+  return tex;
+}
+function makeNoiseTexture(seed = 3) {
+  const rnd = mulberry32(seed);
+  const S = 128;
+  const c = makeCanvas(S, S);
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#f2f2f2'; ctx.fillRect(0, 0, S, S);
+  for (let k = 0; k < 900; k++) {
+    const v = Math.floor(205 + rnd() * 50);
+    ctx.fillStyle = `rgba(${v},${Math.min(255, v + 12)},${v},0.55)`;
+    const r = 1 + rnd() * 4;
+    ctx.beginPath(); ctx.arc(rnd() * S, rnd() * S, r, 0, Math.PI * 2); ctx.fill();
+  }
+  const tex = srgb(new THREE.CanvasTexture(c));
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  return tex;
+}
+
 // 1.5 倍胖乎乎圆润微缩树
 function addTree(b, M, x, z, s, rnd, y = 0.15) {
   const kScale = s * 1.45;
@@ -789,6 +860,82 @@ function addBench(b, M, x, z, ry) {
   b.geo(BENCH_PLANK_GEO, M.wood, x - Math.sin(ry) * 0.36, 1.15, z - Math.cos(ry) * 0.36, null, [0, ry, 0], [1, 2.0, 0.85]);
   b.geo(CYL_GEO, M.trim, x + ax * 0.92, 0.44, z + az * 0.92, null, [0, 0, 0], [0.16, 0.62, 0.16]);
   b.geo(CYL_GEO, M.trim, x - ax * 0.92, 0.44, z - az * 0.92, null, [0, 0, 0], [0.16, 0.62, 0.16]);
+}
+
+// 微缩双色分类垃圾桶
+function addTrashBin(b, M, x, z, ry = 0) {
+  const ax = Math.cos(ry), az = -Math.sin(ry);
+  [[-0.24, '#38bdf8'], [0.24, '#34d399']].forEach(([off, lidColor]) => {
+    const bx = x + ax * off, bz = z + az * off;
+    b.geo(CYL_GEO, M.trim, bx, CITY.CURB + 0.34, bz, null, [0, 0, 0], [0.19, 0.68, 0.19]);
+    b.geo(SPHERE_GEO, M.roof, bx, CITY.CURB + 0.7, bz, lidColor, [0, 0, 0], [0.2, 0.14, 0.2]);
+  });
+}
+
+// 童话红街角消防栓
+function addHydrant(b, M, x, z) {
+  b.geo(CYL_GEO, M.roof, x, CITY.CURB + 0.3, z, '#ef4444', [0, 0, 0], [0.16, 0.58, 0.16]);
+  b.geo(SPHERE_GEO, M.roof, x, CITY.CURB + 0.62, z, '#ef4444', [0, 0, 0], [0.18, 0.15, 0.18]);
+  b.geo(CYL_GEO, M.metal, x, CITY.CURB + 0.42, z, null, [0, 0, Math.PI / 2], [0.06, 0.44, 0.06]);
+}
+
+// 街头木质鲜花箱
+function addPlanterBox(b, M, x, z, ry, dRnd) {
+  const ax = Math.cos(ry), az = -Math.sin(ry);
+  b.box(M.wood, 1.65, 0.42, 0.54, x, CITY.CURB + 0.21, z, null, ry);
+  b.box(M.hedge, 1.48, 0.22, 0.4, x, CITY.CURB + 0.48, z, null, ry);
+  for (let k = -1.5; k <= 1.5; k += 1) {
+    const fc = FLOWER_COLORS[Math.floor(dRnd() * FLOWER_COLORS.length)];
+    b.geo(SPHERE_GEO, M.leaf, x + ax * k * 0.36, CITY.CURB + 0.63, z + az * k * 0.36, fc, [0, 0, 0], [0.14, 0.12, 0.14]);
+  }
+}
+
+// 草坪圆润花灌木簇
+function addFlowerBush(b, M, x, z, dRnd, y = CITY.CURB + 0.04) {
+  const s = 0.75 + dRnd() * 0.4;
+  const gc = new THREE.Color('#2fbe58').offsetHSL(0, 0, (dRnd() - 0.5) * 0.06);
+  b.geo(SPHERE_GEO, M.leaf, x, y + 0.28 * s, z, gc, [0, 0, 0], [0.52 * s, 0.38 * s, 0.52 * s]);
+  b.geo(SPHERE_GEO, M.leaf, x + 0.28 * s, y + 0.22 * s, z + 0.18 * s, gc, [0, 0, 0], [0.36 * s, 0.28 * s, 0.36 * s]);
+  const fc = FLOWER_COLORS[Math.floor(dRnd() * FLOWER_COLORS.length)];
+  b.geo(SPHERE_GEO, M.leaf, x - 0.1 * s, y + 0.52 * s, z + 0.12 * s, fc, [0, 0, 0], [0.13 * s, 0.11 * s, 0.13 * s]);
+  b.geo(SPHERE_GEO, M.leaf, x + 0.22 * s, y + 0.42 * s, z - 0.08 * s, fc, [0, 0, 0], [0.11 * s, 0.1 * s, 0.11 * s]);
+}
+
+// 现代微缩玻璃公交站亭 + 圆牌站牌
+function addBusStop(b, M, x, z, ry, colliders) {
+  const cos = Math.cos(ry), sin = Math.sin(ry);
+  const P = (lx, lz) => [x + lx * cos + lz * sin, z - lx * sin + lz * cos];
+  const put = (mat, sx, sy, sz, lx, ly, lz, color, opts) => {
+    const [px, pz] = P(lx, lz);
+    b.box(mat, sx, sy, sz, px, CITY.CURB + ly, pz, color, ry, opts);
+  };
+  put(M.darkMetal, 0.12, 2.7, 0.12, -1.55, 1.35, -0.45);
+  put(M.darkMetal, 0.12, 2.7, 0.12, 1.55, 1.35, -0.45);
+  put(M.glass, 2.95, 2.15, 0.08, 0, 1.25, -0.45, null, { noShadow: true });
+  put(M.trim, 3.65, 0.2, 1.65, 0, 2.78, 0.05);
+  put(M.neon, 1.8, 0.26, 0.1, 0, 2.94, 0.82, '#38bdf8', { noShadow: true });
+  put(M.wood, 2.1, 0.14, 0.46, 0, 0.54, -0.18);
+  put(M.darkMetal, 0.1, 0.48, 0.1, -0.8, 0.24, -0.18);
+  put(M.darkMetal, 0.1, 0.48, 0.1, 0.8, 0.24, -0.18);
+  // 独立公交站牌杆
+  const [sx, sz] = P(2.25, 0.25);
+  b.geo(CYL_GEO, M.darkMetal, sx, CITY.CURB + 1.15, sz, null, [0, 0, 0], [0.06, 2.3, 0.06]);
+  b.geo(CYL_GEO, M.roof, sx, CITY.CURB + 2.42, sz, '#0ea5e9', [Math.PI / 2, ry, 0], [0.32, 0.08, 0.32]);
+  const ex = Math.abs(cos) > 0.5 ? 1.8 : 0.85;
+  const ez = Math.abs(cos) > 0.5 ? 0.85 : 1.8;
+  colliders.push({ minX: x - ex, maxX: x + ex, minZ: z - ez, maxZ: z + ez });
+}
+
+// 路面白色导向直行箭头
+function addRoadArrow(b, M, x, z, ry) {
+  const cos = Math.cos(ry), sin = Math.sin(ry);
+  const P = (lx, lz) => [x + lx * cos + lz * sin, z - lx * sin + lz * cos];
+  const [sx, sz] = P(0, -0.35);
+  b.box(M.marking, 0.28, 0.02, 1.95, sx, 0.036, sz, null, ry, { noShadow: true });
+  const [lx, lz] = P(-0.28, 0.62);
+  b.box(M.marking, 0.24, 0.02, 0.95, lx, 0.036, lz, null, ry - 0.58, { noShadow: true });
+  const [rx, rz] = P(0.28, 0.62);
+  b.box(M.marking, 0.24, 0.02, 0.95, rx, 0.036, rz, null, ry + 0.58, { noShadow: true });
 }
 
 // 童话积木风独栋小屋（厚重倒角屋顶 + 胖乎乎门窗框）
@@ -838,6 +985,16 @@ function addHouse(b, M, cx, cz, ry, rnd, colliders) {
       put(M.trim, 1.8, 1.75, 0.28, lx, y, d / 2 + 0.08);
       put(M.window, 1.3, 1.28, 0.34, lx, y, d / 2 + 0.12);
       put(M.trim, 2.0, 0.24, 0.46, lx, y - 0.85, d / 2 + 0.18);
+      // 一层窗台木质花箱与缤纷小花（使用坐标确定性选色，不消耗主随机数序列）
+      if (f === 0) {
+        put(M.wood, 1.56, 0.26, 0.34, lx, y - 1.06, d / 2 + 0.3);
+        put(M.hedge, 1.42, 0.16, 0.26, lx, y - 0.88, d / 2 + 0.3);
+        const fc = FLOWER_COLORS[Math.abs(Math.round(cx + cz + lx * 3)) % FLOWER_COLORS.length];
+        [-0.42, 0, 0.42].forEach((fx) => {
+          const [wx, wz] = P(lx + fx, d / 2 + 0.32);
+          b.geo(SPHERE_GEO, M.leaf, wx, base + y - 0.76, wz, fc, [0, 0, 0], [0.11, 0.1, 0.11]);
+        });
+      }
     });
     [-1, 1].forEach((side) => {
       put(M.trim, 0.28, 1.75, 1.8, side * (w / 2 + 0.08), y, 0);
@@ -856,8 +1013,10 @@ function addHouse(b, M, cx, cz, ry, rnd, colliders) {
     put(M.concrete, 3.2, 2.2, 0.1, gx, 0.45 + 1.1, d / 2 + 0.02, '#e7e3dc');
     put(M.concrete, 3.2, 0.03, 5.5, gx, 0.03, d / 2 + 2.8, '#b8b2a7');
   }
-  // 小路与树篱
+  // 小路、门前邮箱与树篱
   put(M.paving, 1.2, 0.03, 4.5, 0, 0.03, d / 2 + 3.6);
+  put(M.trim, 0.1, 0.92, 0.1, 0.95, 0.46, d / 2 + 4.9);
+  put(M.roof, 0.32, 0.24, 0.48, 0.95, 0.98, d / 2 + 4.9, roof);
   const front = d / 2 + 5.6;
   put(M.hedge, 2.6, 0.7, 0.55, -w / 2 + 0.6, 0.35, front);
   put(M.hedge, 2.6, 0.7, 0.55, w / 2 - 0.6, 0.35, front);
@@ -875,11 +1034,25 @@ function addHouse(b, M, cx, cz, ry, rnd, colliders) {
 function addTower(b, mat, M, x, z, w, d, h, rnd, colliders, roofColor = '#6b6f75') {
   b.geo(facadeBoxGeo(w, h, d), mat, x, 0.15 + h / 2, z);
   b.box(M.concrete, w + 0.4, 0.6, d + 0.4, x, 0.15 + h + 0.3, z, roofColor);
+  // 屋顶立体女儿墙围边 + 天际夜景微光边线
+  const py = 0.15 + h + 0.95;
+  b.box(M.concrete, w + 0.56, 0.72, 0.34, x, py, z + d / 2 + 0.06, '#e2e8f0');
+  b.box(M.concrete, w + 0.56, 0.72, 0.34, x, py, z - d / 2 - 0.06, '#e2e8f0');
+  b.box(M.concrete, 0.34, 0.72, d + 0.2, x + w / 2 + 0.06, py, z, '#e2e8f0');
+  b.box(M.concrete, 0.34, 0.72, d + 0.2, x - w / 2 - 0.06, py, z, '#e2e8f0');
+  if (h > 28) {
+    const ny = 0.15 + h + 1.36;
+    b.box(M.neon, w + 0.66, 0.12, 0.14, x, ny, z + d / 2 + 0.18, '#bae6fd', 0, { noShadow: true });
+    b.box(M.neon, w + 0.66, 0.12, 0.14, x, ny, z - d / 2 - 0.18, '#bae6fd', 0, { noShadow: true });
+    b.box(M.neon, 0.14, 0.12, d + 0.66, x + w / 2 + 0.18, ny, z, '#bae6fd', 0, { noShadow: true });
+    b.box(M.neon, 0.14, 0.12, d + 0.66, x - w / 2 - 0.18, ny, z, '#bae6fd', 0, { noShadow: true });
+  }
   // 屋顶设备
   for (let k = 0; k < 3; k++) b.box(M.metal, 1.5 + rnd() * 1.5, 1.2, 1.5 + rnd(), x + (rnd() - 0.5) * (w - 3), 0.15 + h + 1.2, z + (rnd() - 0.5) * (d - 3));
   if (h > 45) b.geo(CYL6_GEO, M.metal, x, 0.15 + h + 5, z, null, [0, 0, 0], [0.15, 9, 0.15]);
-  // 底部大堂
+  // 底部大堂与现代入口雨棚
   b.box(M.glass, w + 0.2, 4, d + 0.2, x, 0.15 + 2, z, null, 0, { noShadow: true });
+  b.box(M.darkMetal, Math.min(w * 0.55, 7.5), 0.24, 1.6, x, 0.15 + 4.15, z + d / 2 + 0.85);
   colliders.push({ minX: x - w / 2 - 0.3, maxX: x + w / 2 + 0.3, minZ: z - d / 2 - 0.3, maxZ: z + d / 2 + 0.3 });
 }
 
@@ -1013,14 +1186,14 @@ function buildCity(scene, M) {
   const E = CITY.EXTENT;
 
   // 地面
-  const ground = new THREE.Mesh(new THREE.PlaneGeometry(1200, 1200), M.grass);
+  const ground = new THREE.Mesh(new THREE.PlaneGeometry(1200, 1200), M.grassWorld || M.grass);
   ground.rotation.x = -Math.PI / 2; ground.receiveShadow = true; ground.userData.isGround = true;
   scene.add(ground);
   const road = new THREE.Mesh(new THREE.PlaneGeometry(E * 2 + 8, E * 2 + 8), M.asphalt);
   road.rotation.x = -Math.PI / 2; road.position.y = 0.02; road.receiveShadow = true; road.userData.isGround = true;
   scene.add(road);
 
-  // 车道虚线
+  // 车道虚线与路沿连续白边线
   const nearLine = (t) => ROAD_LINES.some((L) => Math.abs(t - L) < 7);
   ROAD_LINES.forEach((L) => {
     for (let t = -E; t <= E; t += 6) {
@@ -1028,14 +1201,33 @@ function buildCity(scene, M) {
       b.box(M.marking, 0.22, 0.02, 2.6, L, 0.035, t, null, 0, { noShadow: true });
       b.box(M.marking, 2.6, 0.02, 0.22, t, 0.035, L, null, 0, { noShadow: true });
     }
+    // 两个相邻路口之间的连续路沿白实线
+    for (let idx = 0; idx < ROAD_LINES.length - 1; idx++) {
+      const mid = (ROAD_LINES[idx] + ROAD_LINES[idx + 1]) / 2;
+      const segLen = ROAD_LINES[idx + 1] - ROAD_LINES[idx] - 15.2;
+      [-3.55, 3.55].forEach((sideOff) => {
+        if (Math.abs(L + sideOff) <= E + 3.8) {
+          b.box(M.marking, 0.14, 0.02, segLen, L + sideOff, 0.035, mid, null, 0, { noShadow: true });
+          b.box(M.marking, segLen, 0.02, 0.14, mid, 0.035, L + sideOff, null, 0, { noShadow: true });
+        }
+      });
+    }
   });
-  // 斑马线
+  // 斑马线、停止线与路口地面导向箭头
   ROAD_LINES.forEach((X) => ROAD_LINES.forEach((Z) => {
     [-1, 1].forEach((s) => {
       const z = Z + s * 5.5;
-      if (Math.abs(z) < E) for (let k = 0; k < 6; k++) b.box(M.marking, 0.6, 0.02, 2.4, X - 3 + k * 1.2, 0.036, z, null, 0, { noShadow: true });
+      if (Math.abs(z) < E) {
+        for (let k = 0; k < 6; k++) b.box(M.marking, 0.6, 0.02, 2.4, X - 3 + k * 1.2, 0.036, z, null, 0, { noShadow: true });
+        b.box(M.marking, 3.1, 0.02, 0.26, X - s * 1.85, 0.036, Z + s * 7.3, null, 0, { noShadow: true });
+        if (Math.abs(Z + s * 12) < E - 4) addRoadArrow(b, M, X - s * 1.95, Z + s * 11.4, s > 0 ? Math.PI : 0);
+      }
       const x = X + s * 5.5;
-      if (Math.abs(x) < E) for (let k = 0; k < 6; k++) b.box(M.marking, 2.4, 0.02, 0.6, x, 0.036, Z - 3 + k * 1.2, null, 0, { noShadow: true });
+      if (Math.abs(x) < E) {
+        for (let k = 0; k < 6; k++) b.box(M.marking, 2.4, 0.02, 0.6, x, 0.036, Z - 3 + k * 1.2, null, 0, { noShadow: true });
+        b.box(M.marking, 0.26, 0.02, 3.1, X + s * 7.3, 0.036, Z + s * 1.85, null, 0, { noShadow: true });
+        if (Math.abs(X + s * 12) < E - 4) addRoadArrow(b, M, X + s * 11.4, Z + s * 1.95, s > 0 ? -Math.PI / 2 : Math.PI / 2);
+      }
     });
   }));
 
@@ -1214,6 +1406,70 @@ function buildCity(scene, M) {
         for (let k = 0; k < 4; k++) {
           const a = rnd() * Math.PI * 2;
           addTree(b, M, cx + Math.cos(a) * 15.5 * (k % 2 ? 1 : -1), cz + Math.sin(a) * 15.5, 0.9, rnd);
+        }
+      }
+    }
+  }
+
+  // ---- 独立种子的微缩街道家具与绿化点缀（全部走 StaticBatcher 合批，零额外 Draw Call，自动避让共创地块与门口） ----
+  const dRnd = mulberry32(20469988);
+  const isClearSpot = (wx, wz, minR = 4.6) => {
+    if (CITY_PLOTS.some((p) => Math.hypot(p.pos[0] - wx, p.pos[1] - wz) < minR)) return false;
+    if (BUILDINGS_LIST.some((d) => Math.hypot(d.door[0] - wx, d.door[1] - wz) < minR)) return false;
+    return true;
+  };
+
+  // 4 座主干道微缩玻璃公交站亭
+  [
+    [-18.8, -6.5, -Math.PI / 2],
+    [29.2, 11.5, -Math.PI / 2],
+    [-56.5, -29.2, 0],
+    [56.5, -29.2, 0],
+  ].forEach(([bx, bz, bry]) => {
+    if (isClearSpot(bx, bz, 4.8)) addBusStop(b, M, bx, bz, bry, colliders);
+  });
+
+  // 各街区人行道分类垃圾桶、街角消防栓、商业街花箱与郊区/公园缤纷花灌木
+  for (let i = -CITY.N; i <= CITY.N; i++) {
+    for (let j = -CITY.N; j <= CITY.N; j++) {
+      const cx = blockCenter(i), cz = blockCenter(j);
+      const type = blockType(i, j);
+      const BH = CITY.BLOCK_HALF;
+
+      // 街角红色消防栓（隔街区点缀，显得精致不杂乱）
+      if ((i + j) % 2 === 0) {
+        const hx = cx + BH - 1.35, hz = cz + BH - 1.35;
+        if (isClearSpot(hx, hz, 3.8)) addHydrant(b, M, hx, hz);
+      }
+
+      // 商业街、广场、公园与功能建筑街区的人行道分类垃圾桶 & 花箱
+      if (type !== 'suburb') {
+        const bx = cx - 7.8, bz = cz + BH - 1.25;
+        if (isClearSpot(bx, bz, 4.2)) addTrashBin(b, M, bx, bz, 0);
+      }
+      if (type === 'shops' || type === 'plaza' || type === 'downtown') {
+        [-8.5, 8.5].forEach((off) => {
+          const px = cx - BH + 1.4, pz = cz + off;
+          if (isClearSpot(px, pz, 4.4)) addPlanterBox(b, M, px, pz, Math.PI / 2, dRnd);
+        });
+      }
+
+      // 郊区住宅庭院与城市公园草坪点缀圆润小灌木与五彩花丛
+      if (type === 'suburb') {
+        for (let k = 0; k < 5; k++) {
+          const fx = cx + (dRnd() - 0.5) * 30;
+          const fz = cz + (dRnd() - 0.5) * 30;
+          if (Math.abs(fx - cx) < 2.2 || Math.abs(fz - cz) < 2.2) continue;
+          const blocked = colliders.some((c) => fx > c.minX - 0.8 && fx < c.maxX + 0.8 && fz > c.minZ - 0.8 && fz < c.maxZ + 0.8);
+          if (!blocked && isClearSpot(fx, fz, 3.5)) addFlowerBush(b, M, fx, fz, dRnd);
+        }
+      } else if (type === 'park') {
+        for (let k = 0; k < 10; k++) {
+          const fx = cx + (dRnd() - 0.5) * 30;
+          const fz = cz + (dRnd() - 0.5) * 30;
+          if (Math.abs(fx - (cx - 2)) < 11.5 && Math.abs(fz - (cz + 2)) < 8.5) continue;
+          if (Math.abs(fx - (cx + 10)) < 2.8 || Math.abs(fz - (cz - 9)) < 2.8) continue;
+          if (isClearSpot(fx, fz, 4.2)) addFlowerBush(b, M, fx, fz, dRnd);
         }
       }
     }
@@ -1733,9 +1989,45 @@ class FootVfx {
 
 const TOWNSFOLK_NAMES = ['路人甲', '外卖小哥', '遛狗阿姨', '晨跑大叔', '程序员', '学生', '快递员', '咖啡师', '画家', '退休教师', '健身教练', '摄影师', '网红主播', '保安大哥', '花店老板', '设计师', '律师', '医生'];
 
-// 构建玩家共创地块（空地发光底座 或 6种精致社区建筑）
+// 升级 / 新建模型时的庆贺光环与上升粒子爆发（0.85 秒后自动回收释放）
+function spawnUpgradeBurst(parent, bursts, wx, wy, wz, colorHex = '#facc15', radius = 2.6) {
+  const ringGeo = new THREE.RingGeometry(radius * 0.45, radius * 0.62, 36);
+  const ringMat = new THREE.MeshBasicMaterial({ color: colorHex, transparent: true, opacity: 0.9, side: THREE.DoubleSide, depthWrite: false });
+  const ring = new THREE.Mesh(ringGeo, ringMat);
+  ring.rotation.x = -Math.PI / 2;
+  ring.position.set(wx, wy + 0.12, wz);
+  parent.add(ring);
+
+  const N = 28;
+  const pos = new Float32Array(N * 3);
+  const vel = new Float32Array(N * 3);
+  for (let i = 0; i < N; i++) {
+    const a = (i / N) * Math.PI * 2 + Math.random() * 0.25;
+    const r = radius * (0.45 + Math.random() * 0.45);
+    pos[i * 3] = wx + Math.cos(a) * r;
+    pos[i * 3 + 1] = wy + 0.25 + Math.random() * 0.6;
+    pos[i * 3 + 2] = wz + Math.sin(a) * r;
+    vel[i * 3] = Math.cos(a) * (1.4 + Math.random() * 1.4);
+    vel[i * 3 + 1] = 2.6 + Math.random() * 2.8;
+    vel[i * 3 + 2] = Math.sin(a) * (1.4 + Math.random() * 1.4);
+  }
+  const pGeo = new THREE.BufferGeometry();
+  pGeo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  const pMat = new THREE.PointsMaterial({ size: 0.34, map: makeDotTexture(), color: colorHex, transparent: true, opacity: 1, depthWrite: false, blending: THREE.AdditiveBlending });
+  const pts = new THREE.Points(pGeo, pMat);
+  pts.frustumCulled = false;
+  parent.add(pts);
+  bursts.push({ ring, pts, vel, t: 0, dur: 0.85, baseR: radius });
+}
+
+function makePlotLabelText(proj, lv, built, lang) {
+  return `${proj.icon} ${trEntity(proj.id, lang, proj.name)} Lv.${lv} · ${built.ownerName} (❤️${built.likes || 0})`;
+}
+
+// 构建玩家共创地块（空地发光底座 或 6种精致社区建筑 · Lv.1~Lv.3 逐级进化 · 零共面防破裂）
 function buildPlotStructure(plotDef, built, lang = 'zh') {
   const g = new THREE.Group();
+  const spinners = [];
   const std = (o) => clayMat(o.color, o);
   const mk = (geo, mat, x, y, z, sx = 1, sy = 1, sz = 1, rx = 0, ry = 0, rz = 0) => {
     const m = new THREE.Mesh(geo, mat);
@@ -1745,85 +2037,301 @@ function buildPlotStructure(plotDef, built, lang = 'zh') {
     return m;
   };
   const baseMat = std({ color: '#f4dcb8', roughness: 0.48 });
-  mk(UNIT_BOX, baseMat, 0, 0.1, 0, 5.2, 0.2, 5.2);
 
   if (!built) {
+    mk(UNIT_BOX, baseMat, 0, 0.1, 0, 5.2, 0.2, 5.2);
     const ring = new THREE.Mesh(
       new THREE.RingGeometry(1.75, 2.05, 40),
-      new THREE.MeshBasicMaterial({ color: '#0ea5e9', transparent: true, opacity: 0.85, side: THREE.DoubleSide, depthWrite: false })
+      new THREE.MeshBasicMaterial({ color: '#0ea5e9', transparent: true, opacity: 0.85, side: THREE.DoubleSide, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 })
     );
     ring.rotation.x = -Math.PI / 2;
-    ring.position.y = 0.22;
+    ring.position.y = 0.23;
     g.add(ring);
     const postM = std({ color: '#f59e0b', roughness: 0.35 });
     [[-2.2, -2.2], [2.2, -2.2], [-2.2, 2.2], [2.2, 2.2]].forEach(([px, pz]) => {
-      mk(CYL_GEO, postM, px, 0.55, pz, 0.11, 0.75, 0.11);
+      mk(CYL_GEO, postM, px, 0.58, pz, 0.11, 0.75, 0.11);
     });
     const tPlot = I18N[lang] || I18N.zh;
     const tag = makeLabelSprite(`🏗️ ${tPlot.emptyPlot}`, { height: 0.42, bg: 'rgba(14,165,233,0.9)' });
     tag.position.set(0, 1.85, 0);
     g.add(tag);
+    g.userData.labelSprite = tag;
+    g.userData.labelY = 1.85;
   } else {
     const proj = PLOT_PROJECTS.find((p) => p.id === built.projectId) || PLOT_PROJECTS[0];
-    const lv = built.level || 1;
+    const lv = clamp(built.level || 1, 1, 3);
     const accent = std({ color: proj.color, roughness: 0.32 });
     const wall = std({ color: '#fff8ec', roughness: 0.42 });
-    const glass = std({ color: '#38bdf8', roughness: 0.08, transparent: true, opacity: 0.78 });
+    const trim = std({ color: '#fff1d6', roughness: 0.35 });
+    const glass = std({ color: '#38bdf8', roughness: 0.08, transparent: true, opacity: 0.8, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
     const wood = std({ color: '#c27d42', roughness: 0.45 });
-    const warm = std({ color: '#fef08a', emissive: '#facc15', emissiveIntensity: 0.9 });
+    const dark = std({ color: '#1e293b', roughness: 0.35 });
+    const warm = std({ color: '#fef08a', emissive: '#facc15', emissiveIntensity: 0.95, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
+    const gold = std({ color: '#facc15', roughness: 0.2, metalness: 0.65, emissive: '#f59e0b', emissiveIntensity: 0.45 });
+
+    // 分级进化基座（严格分层绝不共面：Lv.1 单层 -> Lv.2 扩阶+四角迎宾地灯 -> Lv.3 金边豪华广场基座）
+    let topY = 0.2;
+    if (lv === 1) {
+      mk(UNIT_BOX, baseMat, 0, 0.1, 0, 5.2, 0.2, 5.2);
+      topY = 0.2;
+    } else if (lv === 2) {
+      mk(UNIT_BOX, wood, 0, 0.06, 0, 5.65, 0.12, 5.65);
+      mk(UNIT_BOX, baseMat, 0, 0.18, 0, 5.2, 0.12, 5.2);
+      topY = 0.24;
+      [[-2.52, -2.52], [2.52, -2.52], [-2.52, 2.52], [2.52, 2.52]].forEach(([px, pz]) => {
+        mk(CYL_GEO, dark, px, 0.34, pz, 0.07, 0.44, 0.07);
+        mk(SPHERE_GEO, warm, px, 0.62, pz, 0.13, 0.13, 0.13);
+      });
+    } else {
+      mk(UNIT_BOX, gold, 0, 0.04, 0, 6.08, 0.08, 6.08);
+      mk(UNIT_BOX, wood, 0, 0.13, 0, 5.66, 0.1, 5.66);
+      mk(UNIT_BOX, baseMat, 0, 0.23, 0, 5.22, 0.1, 5.22);
+      topY = 0.28;
+      [[-2.68, -2.68], [2.68, -2.68], [-2.68, 2.68], [2.68, 2.68]].forEach(([px, pz]) => {
+        mk(CYL_GEO, gold, px, 0.42, pz, 0.09, 0.68, 0.09);
+        mk(SPHERE_GEO, warm, px, 0.84, pz, 0.16, 0.16, 0.16);
+      });
+    }
+
+    let labelY = topY + 4.3;
 
     if (proj.id === 'cafe') {
-      mk(UNIT_BOX, wall, 0, 1.5, -0.5, 4.2, 2.6, 3.0);
-      mk(UNIT_BOX, glass, 0, 1.3, 1.02, 3.4, 1.8, 0.1);
-      mk(UNIT_BOX, accent, 0, 2.5, 1.5, 4.4, 0.16, 1.3, 0.25, 0, 0);
-      mk(UNIT_BOX, wood, 0, 2.95, -0.5, 4.5, 0.28, 3.4);
-      mk(CYL_GEO, wood, -1.3, 0.65, 1.9, 0.45, 0.1, 0.45);
-      mk(CYL_GEO, wood, -1.3, 1.3, 1.9, 0.06, 2.1, 0.06);
-      mk(CONE_GEO, accent, -1.3, 2.35, 1.9, 1.05, 0.48, 1.05);
-      mk(SPHERE_GEO, warm, 0, 2.2, 1.15, 0.16, 0.16, 0.16);
+      // Lv.1 单层精品咖啡屋（前墙面在 z=0.95，窗框 z=1.01，玻璃外推至 z=1.07 零重叠）
+      mk(UNIT_BOX, wall, 0, topY + 1.3, -0.55, 4.2, 2.6, 3.0);
+      mk(UNIT_BOX, trim, 0, topY + 1.15, 1.0, 3.55, 1.95, 0.08);
+      mk(UNIT_BOX, glass, 0, topY + 1.15, 1.07, 3.3, 1.72, 0.06);
+      mk(UNIT_BOX, accent, 0, topY + 2.32, 1.48, 4.35, 0.15, 1.25, 0.25, 0, 0);
+      mk(UNIT_BOX, wood, 0, topY + 2.74, -0.55, 4.5, 0.28, 3.4);
+      const addCafeTable = (tx, ty, tz) => {
+        mk(CYL_GEO, wood, tx, ty + 0.45, tz, 0.44, 0.08, 0.44);
+        mk(CYL_GEO, dark, tx, ty + 0.22, tz, 0.06, 0.44, 0.06);
+        mk(CYL_GEO, wood, tx, ty + 1.1, tz, 0.05, 1.9, 0.05);
+        mk(CONE_GEO, accent, tx, ty + 2.1, tz, 0.98, 0.45, 0.98);
+      };
+      addCafeTable(-1.35, topY, 1.82);
+      mk(SPHERE_GEO, warm, 0, topY + 2.02, 1.16, 0.14, 0.14, 0.14);
+      if (lv >= 2) {
+        // Lv.2：右侧新增第 2 组外摆茶座 + 檐下暖黄灯串 + 二层露天木质观景露台
+        addCafeTable(1.35, topY, 1.82);
+        [-1.5, -0.75, 0, 0.75, 1.5].forEach((lx) => mk(SPHERE_GEO, warm, lx, topY + 2.16, 1.92, 0.09, 0.09, 0.09));
+        const rY = topY + 2.88;
+        mk(UNIT_BOX, wood, 0, rY + 0.35, 1.05, 4.3, 0.1, 0.08);
+        mk(UNIT_BOX, wood, 0, rY + 0.35, -2.15, 4.3, 0.1, 0.08);
+        [-2.05, -0.7, 0.7, 2.05].forEach((rx) => {
+          mk(UNIT_BOX, wood, rx, rY + 0.22, 1.05, 0.1, 0.44, 0.1);
+          mk(UNIT_BOX, wood, rx, rY + 0.22, -2.15, 0.1, 0.44, 0.1);
+        });
+        if (lv === 2) addCafeTable(0.8, rY, -0.5);
+        labelY = topY + 5.1;
+      }
+      if (lv >= 3) {
+        // Lv.3：二层升级玻璃阳光阁楼 + 屋顶旋转立体发光巨型咖啡杯招牌
+        const rY = topY + 2.88;
+        mk(UNIT_BOX, wall, 0, rY + 0.85, -0.6, 3.2, 1.7, 2.2);
+        mk(UNIT_BOX, glass, 0, rY + 0.85, 0.55, 2.6, 1.3, 0.06);
+        mk(UNIT_BOX, wood, 0, rY + 1.8, -0.6, 3.55, 0.2, 2.55);
+        const cupHolder = new THREE.Group();
+        cupHolder.position.set(0, rY + 2.38, -0.6);
+        const cupM = new THREE.Mesh(CYL_GEO, wall); cupM.scale.set(0.52, 0.76, 0.52); cupHolder.add(cupM);
+        const froth = new THREE.Mesh(CYL_GEO, warm); froth.scale.set(0.46, 0.08, 0.46); froth.position.y = 0.38; cupHolder.add(froth);
+        const handle = new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.06, 10, 18), gold); handle.position.x = 0.52; cupHolder.add(handle);
+        g.add(cupHolder);
+        spinners.push(cupHolder);
+        labelY = rY + 3.55;
+      }
     } else if (proj.id === 'bookshop') {
-      mk(UNIT_BOX, wood, 0, 1.7, 0, 4.2, 3.0, 3.6);
-      mk(UNIT_BOX, glass, 0, 1.7, 1.82, 3.4, 2.2, 0.1);
-      mk(gableRoofGeo(4.6, 1.4, 4.0), accent, 0, 3.2, 0);
-      mk(UNIT_BOX, warm, 0, 1.6, 0.5, 3.0, 1.8, 1.8);
+      // Lv.1 原木玻璃书屋（消除内部大发光盒穿透，改用独立外凸暖光橱窗与错层书架）
+      const h1 = 2.9;
+      mk(UNIT_BOX, wood, 0, topY + h1 / 2, -0.15, 4.2, h1, 3.3);
+      mk(UNIT_BOX, trim, 0, topY + 1.35, 1.55, 3.5, 2.15, 0.08);
+      mk(UNIT_BOX, warm, -0.85, topY + 1.35, 1.62, 1.4, 1.85, 0.06);
+      mk(UNIT_BOX, glass, 0.85, topY + 1.35, 1.62, 1.4, 1.85, 0.06);
+      if (lv === 1) {
+        mk(gableRoofGeo(4.6, 1.35, 3.8), accent, 0, topY + h1, -0.15);
+        labelY = topY + 4.8;
+      } else {
+        // Lv.2：加建二层挑高阁楼 + 圆形玫瑰花窗 + 室外阅读长椅与路灯
+        mk(UNIT_BOX, trim, 0, topY + h1 + 0.08, -0.15, 4.45, 0.16, 3.55);
+        mk(UNIT_BOX, wall, 0, topY + h1 + 0.96, -0.15, 3.9, 1.6, 3.05);
+        mk(CYL_GEO, gold, 0, topY + h1 + 0.98, 1.43, 0.56, 0.1, 0.56, Math.PI / 2, 0, 0);
+        mk(CYL_GEO, warm, 0, topY + h1 + 0.98, 1.49, 0.44, 0.08, 0.44, Math.PI / 2, 0, 0);
+        mk(gableRoofGeo(4.35, 1.3, 3.5), accent, 0, topY + h1 + 1.76, -0.15);
+        mk(UNIT_BOX, wood, -1.35, topY + 0.28, 2.05, 1.3, 0.12, 0.45);
+        mk(CYL_GEO, dark, 1.65, topY + 0.85, 2.0, 0.06, 1.7, 0.06);
+        mk(SPHERE_GEO, warm, 1.65, topY + 1.78, 2.0, 0.16, 0.16, 0.16);
+        labelY = topY + 6.45;
+        if (lv >= 3) {
+          // Lv.3：屋顶金色天窗钟楼阁 + 自转金色星象仪 + 门前常青花箱
+          const towerY = topY + h1 + 2.85;
+          mk(UNIT_BOX, trim, 0, towerY + 0.45, -0.15, 1.35, 0.9, 1.35);
+          mk(CONE_GEO, gold, 0, towerY + 1.25, -0.15, 1.05, 0.75, 1.05);
+          const globe = new THREE.Group();
+          globe.position.set(0, towerY + 1.95, -0.15);
+          const sph = new THREE.Mesh(SPHERE_GEO, accent); sph.scale.setScalar(0.28); globe.add(sph);
+          const ring = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.045, 10, 24), gold); ring.rotation.x = 0.7; globe.add(ring);
+          g.add(globe);
+          spinners.push(globe);
+          [-1.55, 1.55].forEach((fx) => {
+            mk(UNIT_BOX, trim, fx, topY + 0.22, 1.88, 0.85, 0.36, 0.42);
+            mk(UNIT_BOX, std({ color: '#34a853', roughness: 0.5 }), fx, topY + 0.48, 1.88, 0.75, 0.22, 0.34);
+          });
+          labelY = towerY + 2.75;
+        }
+      }
     } else if (proj.id === 'gallery') {
-      mk(UNIT_BOX, wall, 0, 1.9 + (lv - 1) * 0.4, -0.3, 4.4, 3.4 + (lv - 1) * 0.8, 3.2);
-      mk(UNIT_BOX, glass, 0, 1.6, 1.32, 3.2, 2.4, 0.1);
-      mk(new THREE.TorusKnotGeometry(0.48, 0.15, 48, 10), accent, 1.4, 1.2, 1.9);
-      mk(CYL_GEO, baseMat, 1.4, 0.4, 1.9, 0.55, 0.4, 0.55);
+      // Lv.1 极简白墙展馆 + 门前扭结现代雕塑（前壁 z=1.15，玻璃外推 z=1.24）
+      mk(UNIT_BOX, wall, 0, topY + 1.6, -0.35, 4.3, 3.2, 3.0);
+      mk(UNIT_BOX, trim, -0.35, topY + 1.45, 1.19, 3.1, 2.35, 0.08);
+      mk(UNIT_BOX, glass, -0.35, topY + 1.45, 1.25, 2.88, 2.15, 0.06);
+      mk(CYL_GEO, trim, 1.45, topY + 0.25, 1.88, 0.52, 0.5, 0.52);
+      const knot = mk(new THREE.TorusKnotGeometry(0.44, 0.13, 44, 10), accent, 1.45, topY + 1.05, 1.88);
+      spinners.push(knot);
+      labelY = topY + 4.2;
+      if (lv >= 2) {
+        // Lv.2：二层横向错位悬挑玻璃展厅 + 竖向彩色艺术灯带 + 左侧几何雕塑
+        mk(UNIT_BOX, wall, -0.35, topY + 4.05, -0.2, 3.9, 1.7, 2.7);
+        mk(UNIT_BOX, glass, -0.5, topY + 4.05, 1.2, 2.6, 1.15, 0.06);
+        mk(UNIT_BOX, accent, 1.45, topY + 2.45, 1.21, 0.22, 4.6, 0.08);
+        mk(CYL_GEO, trim, -1.65, topY + 0.2, 1.9, 0.4, 0.4, 0.4);
+        mk(SPHERE_GEO, gold, -1.65, topY + 0.72, 1.9, 0.32, 0.32, 0.32);
+        labelY = topY + 5.7;
+      }
+      if (lv >= 3) {
+        // Lv.3：三层天际光影艺术阁 + 屋顶悬浮双金环天体装置
+        mk(UNIT_BOX, dark, 0.35, topY + 5.5, -0.3, 2.6, 1.2, 2.1);
+        mk(UNIT_BOX, warm, 0.35, topY + 5.5, 0.79, 2.0, 0.75, 0.06);
+        const halo = new THREE.Group();
+        halo.position.set(0.35, topY + 6.95, -0.3);
+        const r1 = new THREE.Mesh(new THREE.TorusGeometry(0.68, 0.07, 12, 28), gold); halo.add(r1);
+        const r2 = new THREE.Mesh(new THREE.TorusGeometry(0.48, 0.06, 10, 24), accent); r2.rotation.y = Math.PI / 2; r2.rotation.x = 0.5; halo.add(r2);
+        g.add(halo);
+        spinners.push(halo);
+        labelY = topY + 8.1;
+      }
     } else if (proj.id === 'garden') {
+      // Lv.1 樱花口袋公园（草坪严格置于 topY 之上，无交叠闪烁）
       const grassM = std({ color: '#4cb95c', roughness: 0.65 });
       const sakuraM = std({ color: '#f472b6', roughness: 0.45 });
-      mk(UNIT_BOX, grassM, 0, 0.24, 0, 4.6, 0.12, 4.6);
-      [[-1.6, -1.4], [1.6, -1.4], [-1.6, 1.4], [1.6, 1.4]].forEach(([px, pz]) => {
-        mk(CYL_GEO, wood, px, 1.3, pz, 0.14, 2.2, 0.14);
-        mk(SPHERE_GEO, sakuraM, px, 2.6, pz, 1.08, 0.9, 1.08);
+      const sakuraLight = std({ color: '#fbcfe8', roughness: 0.45 });
+      mk(UNIT_BOX, grassM, 0, topY + 0.06, 0, 4.75, 0.12, 4.75);
+      const gTop = topY + 0.12;
+      [[-1.65, -1.5], [1.65, -1.5], [-1.65, 1.5], [1.65, 1.5]].forEach(([px, pz], idx) => {
+        mk(CYL_GEO, wood, px, gTop + 1.05, pz, 0.14, 2.1, 0.14);
+        mk(SPHERE_GEO, idx % 2 ? sakuraLight : sakuraM, px, gTop + 2.35, pz, 1.06, 0.88, 1.06);
       });
-      mk(UNIT_BOX, wood, 0, 2.5, 0, 3.6, 0.16, 0.24);
-      mk(SPHERE_GEO, warm, 0, 2.2, 0, 0.24, 0.24, 0.24);
+      if (lv === 1) {
+        mk(UNIT_BOX, wood, 0, gTop + 2.2, 0, 3.4, 0.16, 0.24);
+        mk(SPHERE_GEO, warm, 0, gTop + 1.9, 0, 0.22, 0.22, 0.22);
+        labelY = gTop + 3.6;
+      } else {
+        // Lv.2：中央升级朱红立柱六角赏樱凉亭 + 石板汀步
+        const redM = std({ color: '#dc2626', roughness: 0.36 });
+        [-1.4, -0.7, 0.7, 1.4].forEach((st) => mk(CYL_GEO, trim, 0, gTop + 0.02, st, 0.26, 0.04, 0.22));
+        mk(CYL6_GEO, trim, 0, gTop + 0.12, 0, 1.35, 0.24, 1.35);
+        for (let k = 0; k < 6; k++) {
+          const a = (k / 6) * Math.PI * 2;
+          mk(CYL_GEO, redM, Math.cos(a) * 1.08, gTop + 1.15, Math.sin(a) * 1.08, 0.08, 1.85, 0.08);
+        }
+        mk(new THREE.ConeGeometry(1.68, 0.85, 6), dark, 0, gTop + 2.45, 0);
+        mk(SPHERE_GEO, warm, 0, gTop + 1.88, 0, 0.2, 0.2, 0.2);
+        labelY = gTop + 3.9;
+        if (lv >= 3) {
+          // Lv.3：双层飞檐黄金宝顶赏樱阁 + 前方清澈水景池 + 日式石灯笼
+          mk(CYL6_GEO, redM, 0, gTop + 2.88, 0, 0.78, 0.55, 0.78);
+          mk(new THREE.ConeGeometry(1.22, 0.72, 6), dark, 0, gTop + 3.48, 0);
+          mk(SPHERE_GEO, gold, 0, gTop + 3.92, 0, 0.18, 0.24, 0.18);
+          const pondM = std({ color: '#0ea5e9', roughness: 0.06, transparent: true, opacity: 0.88, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
+          mk(CYL_GEO, pondM, 0, gTop + 0.04, 1.65, 1.05, 0.06, 0.52);
+          [[-1.15, 2.0], [1.15, 2.0]].forEach(([lx, lz]) => {
+            mk(CYL_GEO, trim, lx, gTop + 0.35, lz, 0.1, 0.7, 0.1);
+            mk(UNIT_BOX, warm, lx, gTop + 0.76, lz, 0.26, 0.24, 0.26);
+            mk(CONE_GEO, dark, lx, gTop + 0.98, lz, 0.26, 0.2, 0.26);
+          });
+          labelY = gTop + 4.7;
+        }
+      }
     } else if (proj.id === 'stage') {
-      mk(CYL_GEO, std({ color: '#334155', roughness: 0.35 }), 0, 0.45, 0, 2.3, 0.5, 2.3);
-      mk(new THREE.TorusGeometry(2.0, 0.16, 14, 32, Math.PI), accent, 0, 0.7, -0.5);
-      [-1.5, 1.5].forEach((sx) => mk(UNIT_BOX, std({ color: '#1e293b' }), sx, 1.2, -0.3, 0.6, 1.1, 0.6));
-      mk(SPHERE_GEO, warm, 0, 2.7, -0.5, 0.24, 0.24, 0.24);
+      // Lv.1 圆形街头舞台 + 霓虹拱环 + 音箱
+      mk(CYL_GEO, std({ color: '#334155', roughness: 0.35 }), 0, topY + 0.24, 0, 2.25, 0.48, 2.25);
+      const sTop = topY + 0.48;
+      mk(new THREE.TorusGeometry(1.95, 0.15, 14, 32, Math.PI), accent, 0, sTop + 0.15, -0.55);
+      [-1.55, 1.55].forEach((sx) => mk(UNIT_BOX, dark, sx, sTop + 0.55, -0.3, 0.58, 1.1, 0.58));
+      mk(SPHERE_GEO, warm, 0, sTop + 2.1, -0.55, 0.22, 0.22, 0.22);
+      labelY = sTop + 3.1;
+      if (lv >= 2) {
+        // Lv.2：双层重低音音箱塔 + 顶部金属灯光桁架与 4 盏聚光灯 + 舞台律动灯环
+        [-1.55, 1.55].forEach((sx) => {
+          mk(UNIT_BOX, dark, sx, sTop + 1.48, -0.3, 0.5, 0.72, 0.5);
+          mk(CYL_GEO, accent, sx, sTop + 0.55, 0.01, 0.18, 0.06, 0.18, Math.PI / 2, 0, 0);
+        });
+        [-2.05, 2.05].forEach((tx) => mk(CYL_GEO, dark, tx, sTop + 1.55, 0.35, 0.08, 3.1, 0.08));
+        mk(UNIT_BOX, dark, 0, sTop + 3.1, 0.35, 4.3, 0.14, 0.14);
+        [-1.3, -0.45, 0.45, 1.3].forEach((lx) => mk(SPHERE_GEO, warm, lx, sTop + 2.94, 0.38, 0.13, 0.13, 0.13));
+        const deckRing = new THREE.Mesh(new THREE.TorusGeometry(2.18, 0.06, 10, 36), warm);
+        deckRing.rotation.x = Math.PI / 2; deckRing.position.y = sTop + 0.03; g.add(deckRing);
+        labelY = sTop + 3.9;
+      }
+      if (lv >= 3) {
+        // Lv.3：全息三重声光隧道拱门 + 中央自转黄金星钻灯球 + 前沿迎宾星火柱
+        const neonCyan = std({ color: '#22d3ee', emissive: '#22d3ee', emissiveIntensity: 1.0 });
+        mk(new THREE.TorusGeometry(2.25, 0.11, 12, 32, Math.PI), gold, 0, sTop + 0.15, -0.15);
+        mk(new THREE.TorusGeometry(1.62, 0.1, 12, 28, Math.PI), neonCyan, 0, sTop + 0.15, -0.95);
+        const star = new THREE.Mesh(new THREE.OctahedronGeometry(0.42, 0), gold);
+        star.position.set(0, sTop + 2.35, 0.1);
+        g.add(star);
+        spinners.push(star);
+        labelY = sTop + 4.4;
+      }
     } else {
-      mk(UNIT_BOX, glass, 0, 1.6 + (lv - 1) * 0.5, 0, 4.2, 2.8 + (lv - 1), 3.6);
-      mk(UNIT_BOX, std({ color: '#1e293b', roughness: 0.3 }), 0, 3.15 + (lv - 1) * 0.5, 0, 4.5, 0.22, 3.9, 0.12, 0, 0);
-      mk(UNIT_BOX, accent, 0, 3.25 + (lv - 1) * 0.5, 0, 3.8, 0.1, 3.2, 0.12, 0, 0);
-      mk(CYL_GEO, accent, 1.6, 4.2 + (lv - 1) * 0.5, -1.2, 0.08, 2.2, 0.08);
+      // maker 共享创客舱（修正太阳能板高度，与斜屋顶留足 0.15m 间距彻底消除闪烁）
+      mk(UNIT_BOX, dark, 0, topY + 1.4, 0, 4.2, 2.8, 3.5);
+      mk(UNIT_BOX, glass, 0, topY + 1.4, 1.8, 3.5, 2.1, 0.06);
+      mk(UNIT_BOX, glass, 0, topY + 1.4, -1.8, 3.5, 2.1, 0.06);
+      let roofBase = topY + 2.8;
+      if (lv >= 2) {
+        // Lv.2：加建二层模块化观测科技舱 + 环形能量灯带 + 两侧外挂储能电池仓
+        mk(UNIT_BOX, accent, 0, roofBase + 0.08, 0, 4.35, 0.14, 3.65);
+        mk(UNIT_BOX, dark, 0, roofBase + 0.98, -0.1, 3.4, 1.65, 2.8);
+        mk(UNIT_BOX, glass, 0, roofBase + 0.98, 1.34, 2.7, 1.1, 0.06);
+        [-2.28, 2.28].forEach((bx) => mk(CYL_GEO, trim, bx, topY + 1.1, -0.4, 0.26, 1.8, 0.26));
+        roofBase += 1.82;
+      }
+      if (lv >= 3) {
+        // Lv.3：三层未来母舰控制室 + 左右展开太阳能双翼阵列 + 旋转全息能量球
+        mk(UNIT_BOX, gold, 0, roofBase + 0.07, -0.1, 3.52, 0.12, 2.92);
+        mk(UNIT_BOX, dark, 0, roofBase + 0.72, -0.1, 2.4, 1.15, 2.0);
+        mk(UNIT_BOX, warm, 0, roofBase + 0.72, 0.94, 1.8, 0.65, 0.06);
+        [-2.05, 2.05].forEach((wx) => {
+          mk(UNIT_BOX, dark, wx, roofBase + 0.45, -0.1, 1.35, 0.08, 1.7, 0.2, 0, 0);
+          mk(UNIT_BOX, accent, wx, roofBase + 0.54, -0.1, 1.2, 0.05, 1.5, 0.2, 0, 0);
+        });
+        roofBase += 1.3;
+        const core = new THREE.Group();
+        core.position.set(0, roofBase + 0.85, -0.1);
+        const orb = new THREE.Mesh(new THREE.OctahedronGeometry(0.36, 0), accent); core.add(orb);
+        const ring = new THREE.Mesh(new THREE.TorusGeometry(0.58, 0.05, 10, 24), gold); ring.rotation.x = 0.9; core.add(ring);
+        g.add(core);
+        spinners.push(core);
+      }
+      if (lv < 3) {
+        const pw = lv === 2 ? 3.6 : 4.4, pd = lv === 2 ? 3.0 : 3.7;
+        mk(UNIT_BOX, trim, 0, roofBase + 0.12, 0, pw, 0.18, pd, 0.12, 0, 0);
+        mk(UNIT_BOX, accent, 0, roofBase + 0.27, 0, pw - 0.5, 0.08, pd - 0.5, 0.12, 0, 0);
+        mk(CYL_GEO, accent, 1.35, roofBase + 1.1, -0.9, 0.07, 1.8, 0.07);
+      }
+      labelY = roofBase + (lv >= 3 ? 2.0 : 2.3);
     }
 
-    if (lv >= 2) {
-      mk(UNIT_BOX, warm, 0, 3.5 + (lv - 1) * 0.5, 1.6, 2.6, 0.16, 0.16);
-    }
-    const labelY = proj.id === 'garden' || proj.id === 'stage' ? 3.8 : 4.5 + (lv - 1) * 0.5;
-    const tag = makeLabelSprite(`${proj.icon} ${trEntity(proj.id, lang, proj.name)} Lv.${lv} · ${built.ownerName} (❤️${built.likes || 0})`, { height: 0.4, bg: 'rgba(15,23,42,0.88)' });
+    const tag = makeLabelSprite(makePlotLabelText(proj, lv, built, lang), { height: 0.4, bg: 'rgba(15,23,42,0.88)' });
     tag.position.set(0, labelY, 0);
     g.add(tag);
+    g.userData.labelSprite = tag;
+    g.userData.labelY = labelY;
   }
 
   g.position.set(plotDef.pos[0], CITY.CURB, plotDef.pos[1]);
   g.rotation.y = plotDef.rot || 0;
+  g.userData.spinners = spinners;
   g.traverse((o) => { o.userData.plotId = plotDef.id; });
   return g;
 }
@@ -1882,50 +2390,127 @@ function createPlayerVehicleMesh(carId) {
   return g;
 }
 
-// 六大核心建筑买断后的 3D 黄金冠冕 / 全息光环升级模型（Lv.1 ~ Lv.3）
+// 六大核心建筑的局部轮廓参数（与 buildFunctionalBuilding 严格对齐，零穿模）
+const LANDMARK_SPECS = {
+  talent_center: { podiumW: 27.0, podiumD: 21.0, podiumZ: 3, podiumY: 6.72, pilH: 6.2, gateZ: 17.8, gateX: 5.4, crownPos: [0, 60.8, -1], badgePos: [0, 10.6, 13.4] },
+  stock_exchange: { podiumW: 26.6, podiumD: 22.6, podiumZ: 0, podiumY: 2.05, pilH: 11.2, gateZ: 12.2, gateX: 6.4, crownPos: [0, 19.6, 4], badgePos: [0, 19.8, 9.4] },
+  incubator: { podiumW: 28.7, podiumD: 24.7, podiumZ: 0, podiumY: 6.62, pilH: 6.2, gateZ: 13.4, gateX: 5.8, crownPos: [0, 23.6, -3], badgePos: [0, 8.2, 12.4] },
+  night_market: { podiumW: 26.6, podiumD: 9.6, podiumZ: -10, podiumY: 7.35, pilH: 6.8, gateZ: 15.6, gateX: 8.3, crownPos: [0, 11.8, -10], badgePos: [0, 12.0, 16.3] },
+  hospital: { podiumW: 28.6, podiumD: 12.6, podiumZ: -4, podiumY: 15.32, pilH: 14.8, gateZ: 12.2, gateX: 5.4, crownPos: [0, 16.8, -4], badgePos: [0, 9.4, 13.0] },
+  apartment: { podiumW: 24.6, podiumD: 20.6, podiumZ: 0, podiumY: 6.32, pilH: 6.0, gateZ: 11.2, gateX: 5.8, crownPos: [0, 61.8, -1], badgePos: [0, 10.2, 10.4] },
+};
+
+// 六大核心地标买断与升级模型（Lv.1 腰线金边+双侧旗杆 -> Lv.2 立面流光灯柱+门前花坛金雕 -> Lv.3 屋顶尖塔阵+天际光柱+纯金皇冠）
 function buildLandmarkCrown(def, upg, lang = 'zh') {
   const lv = clamp(upg?.level || 1, 1, 3);
+  const spec = LANDMARK_SPECS[def.id] || LANDMARK_SPECS.stock_exchange;
   const g = new THREE.Group();
-  const goldMat = clayMat('#facc15', { roughness: 0.18, metalness: 0.65, clearcoat: 1.0, emissive: '#f59e0b', emissiveIntensity: 0.35 + lv * 0.15 });
-  const gemMat = clayMat(def.color, { roughness: 0.1, clearcoat: 1.0, emissive: def.color, emissiveIntensity: 1.1 });
+  const spinners = [];
+  const goldMat = clayMat('#facc15', { roughness: 0.18, metalness: 0.68, clearcoat: 1.0, emissive: '#f59e0b', emissiveIntensity: 0.38 + lv * 0.14 });
+  const gemMat = clayMat(def.color, { roughness: 0.1, clearcoat: 1.0, emissive: def.color, emissiveIntensity: 1.15 });
+  const marbleMat = clayMat('#fff7ed', { roughness: 0.35, clearcoat: 0.6 });
+  const hedgeMat = clayMat('#34a853', { roughness: 0.5 });
 
-  // 屋顶黄金底座环
+  const mk = (geo, mat, x, y, z, sx = 1, sy = 1, sz = 1, rx = 0, ry = 0, rz = 0) => {
+    const m = new THREE.Mesh(geo, mat);
+    m.position.set(x, y, z); m.scale.set(sx, sy, sz); m.rotation.set(rx, ry, rz);
+    m.castShadow = true;
+    g.add(m);
+    return m;
+  };
+
+  // ---- Lv.1+：裙楼整圈金色描边腰线 + 大门左右对称黄金迎宾旗杆 ----
+  const hw = spec.podiumW / 2, hd = spec.podiumD / 2, pz = spec.podiumZ, py = spec.podiumY;
+  mk(UNIT_BOX, goldMat, 0, py, pz + hd, spec.podiumW + 0.28, 0.24, 0.24);
+  mk(UNIT_BOX, goldMat, 0, py, pz - hd, spec.podiumW + 0.28, 0.24, 0.24);
+  mk(UNIT_BOX, goldMat, -hw, py, pz, 0.24, 0.24, spec.podiumD);
+  mk(UNIT_BOX, goldMat, hw, py, pz, 0.24, 0.24, spec.podiumD);
+
+  [-1, 1].forEach((side) => {
+    const fx = side * spec.gateX, fz = spec.gateZ;
+    mk(CYL_GEO, marbleMat, fx, CITY.CURB + 0.18, fz, 0.48, 0.36, 0.48);
+    mk(CYL_GEO, goldMat, fx, CITY.CURB + 2.45, fz, 0.08, 4.4, 0.08);
+    mk(SPHERE_GEO, goldMat, fx, CITY.CURB + 4.72, fz, 0.16, 0.16, 0.16);
+    mk(UNIT_BOX, gemMat, fx - side * 0.58, CITY.CURB + 4.05, fz, 1.08, 0.68, 0.06);
+  });
+
+  // ---- Lv.2+：建筑四角竖向流光灯带柱 + 门前对称大理石花坛与旋转迷你金雕 ----
+  if (lv >= 2) {
+    [[-hw - 0.06, pz + hd + 0.06], [hw + 0.06, pz + hd + 0.06], [-hw - 0.06, pz - hd - 0.06], [hw + 0.06, pz - hd - 0.06]].forEach(([cx, cz]) => {
+      mk(UNIT_BOX, gemMat, cx, CITY.CURB + spec.pilH / 2, cz, 0.24, spec.pilH, 0.24);
+    });
+    [-1, 1].forEach((side) => {
+      const px = side * (spec.gateX - 1.75), fz = spec.gateZ + 0.4;
+      mk(UNIT_BOX, marbleMat, px, CITY.CURB + 0.28, fz, 1.35, 0.56, 1.35);
+      mk(UNIT_BOX, goldMat, px, CITY.CURB + 0.58, fz, 1.42, 0.08, 1.42);
+      mk(UNIT_BOX, hedgeMat, px, CITY.CURB + 0.72, fz, 1.12, 0.24, 1.12);
+      const miniGem = mk(new THREE.OctahedronGeometry(0.36, 0), goldMat, px, CITY.CURB + 1.36, fz);
+      spinners.push(miniGem);
+    });
+  }
+
+  // ---- 屋顶黄金冠冕（精准放置在建筑最高顶面之上） ----
+  const crown = new THREE.Group();
+  crown.position.set(spec.crownPos[0], CITY.CURB + spec.crownPos[1], spec.crownPos[2]);
+  g.add(crown);
+
   const ring = new THREE.Mesh(new THREE.TorusGeometry(2.2 + lv * 0.45, 0.22, 14, 36), goldMat);
   ring.rotation.x = Math.PI / 2;
-  g.add(ring);
+  crown.add(ring);
 
-  // 悬浮旋转黄金皇冠钻石
-  const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.95 + lv * 0.25, 0), lv >= 3 ? goldMat : gemMat);
+  const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.95 + lv * 0.28, 0), lv >= 3 ? goldMat : gemMat);
   gem.position.y = 1.6 + lv * 0.3;
-  g.add(gem);
+  crown.add(gem);
+  spinners.push(gem);
 
   if (lv >= 2) {
-    const halo = new THREE.Mesh(new THREE.TorusGeometry(1.55 + lv * 0.25, 0.1, 10, 32), gemMat);
+    const halo = new THREE.Mesh(new THREE.TorusGeometry(1.55 + lv * 0.28, 0.11, 10, 32), gemMat);
     halo.rotation.x = Math.PI / 3;
     halo.position.y = 1.6 + lv * 0.3;
-    g.add(halo);
+    crown.add(halo);
+    spinners.push(halo);
   }
+
+  // ---- Lv.3：顶级摩天地标四角黄金尖塔阵 + 柔和天际光柱 + 门前迎宾火炬柱 ----
   if (lv >= 3) {
-    // Lv.3 顶级摩天地标：四角黄金尖塔柱
     for (let k = 0; k < 4; k++) {
       const a = (k / 4) * Math.PI * 2 + Math.PI / 4;
-      const spire = new THREE.Mesh(new THREE.ConeGeometry(0.38, 2.6, 12), goldMat);
-      spire.position.set(Math.cos(a) * 2.6, 1.3, Math.sin(a) * 2.6);
-      g.add(spire);
+      const spire = new THREE.Mesh(new THREE.ConeGeometry(0.42, 2.9, 12), goldMat);
+      spire.position.set(Math.cos(a) * 2.8, 1.45, Math.sin(a) * 2.8);
+      crown.add(spire);
     }
+    const beamMat = new THREE.MeshBasicMaterial({
+      color: '#fde047',
+      transparent: true,
+      opacity: 0.22,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+    });
+    const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.65, 1.85, 18, 24, 1, true), beamMat);
+    beam.position.y = 9.5;
+    crown.add(beam);
+
+    [-1, 1].forEach((side) => {
+      const tx = side * (spec.gateX + 1.35), tz = spec.gateZ;
+      mk(CYL_GEO, goldMat, tx, CITY.CURB + 1.1, tz, 0.16, 2.2, 0.16);
+      mk(SPHERE_GEO, gemMat, tx, CITY.CURB + 2.38, tz, 0.28, 0.28, 0.28);
+    });
   }
 
+  // 门楣上方平视清晰可见的董事长荣誉铭牌
   const bName = trEntity(def.id, lang, def.name);
   const badge = makeLabelSprite(`👑 ${bName} Lv.${lv} · ${upg.ownerName}`, {
-    height: 0.56,
-    bg: 'rgba(120,53,15,0.92)',
+    height: 0.58,
+    bg: 'rgba(120,53,15,0.94)',
     color: '#fef08a',
   });
-  badge.position.set(0, 3.3 + lv * 0.4, 0);
+  badge.position.set(spec.badgePos[0], CITY.CURB + spec.badgePos[1], spec.badgePos[2]);
   g.add(badge);
 
-  g.position.set(def.center[0], CITY.CURB + (def.crownY || 16), def.center[1]);
-  g.userData = { gem };
+  g.position.set(def.center[0], 0, def.center[1]);
+  g.rotation.y = Math.atan2(def.facing[0], def.facing[1]);
+  g.userData = { gem, spinners };
   return g;
 }
 
@@ -1934,11 +2519,11 @@ const CityViewport = ({
   onlineEnabled, clockOffsetRef,
   playerPosRef, teleportRef, remotePlayersRef, uiBlocked,
   cityPlots, buildingUpgrades, drivingCarId, selfChat, waveNonce, lang,
-  onSelectBuilding, onSelectTombstone, onSelectNpc, onSelectPlot, onSelectRemote, onNearBuilding, onHover,
+  onSelectBuilding, onSelectTombstone, onSelectNpc, onSelectPlot, onSelectRemote, onNearBuilding, onHover, onHoverPos,
 }) => {
   const mountRef = useRef(null);
   const P = useRef({});
-  P.current = { activeEvent, worldYear, stocks, tombstones, npcs, player, soulAccount, isPaused, turnSeconds, speed, onlineEnabled, clockOffsetRef, uiBlocked, cityPlots, buildingUpgrades, drivingCarId, lang, onSelectBuilding, onSelectTombstone, onSelectNpc, onSelectPlot, onSelectRemote, onNearBuilding, onHover };
+  P.current = { activeEvent, worldYear, stocks, tombstones, npcs, player, soulAccount, isPaused, turnSeconds, speed, onlineEnabled, clockOffsetRef, uiBlocked, cityPlots, buildingUpgrades, drivingCarId, lang, onSelectBuilding, onSelectTombstone, onSelectNpc, onSelectPlot, onSelectRemote, onNearBuilding, onHover, onHoverPos };
   const S = useRef(null);
 
   useEffect(() => {
@@ -1997,6 +2582,8 @@ const CityViewport = ({
     scene.add(plotGroup);
     const crownGroup = new THREE.Group();
     scene.add(crownGroup);
+    const fxGroup = new THREE.Group();
+    scene.add(fxGroup);
 
     // 玩家
     const playerHolder = new THREE.Group();
@@ -2038,11 +2625,12 @@ const CityViewport = ({
     const startPos = playerPosRef.current || { ...PLAYER_START, ry: 0 };
 
     const state = {
-      renderer, scene, camera, sun, hemi, skyMat, M, city, plotGroup, crownGroup, playerHolder, plumbob, vfx, agents, remotes, clickMarker,
-      character: null, playerVehicle: null, selfBubble: null, refreshEnv, lastEnvHour: -99, lastEventId: null,
+      renderer, scene, camera, sun, hemi, skyMat, M, city, plotGroup, crownGroup, fxGroup, playerHolder, plumbob, vfx, agents, remotes, clickMarker,
+      plotMap: new Map(), landmarkMap: new Map(), popAnims: [], bursts: [], plotsReady: false, landmarksReady: false,
+      character: null, playerVehicle: null, selfBubble: null, refreshEnv, lastEnvPhase: -1, lastEventId: null,
       yaw: 0.35, pitchAdj: 0, dist: 22, camTarget: new THREE.Vector3(startPos.x, 0, startPos.z),
       keys: {}, target: null, pendingOpen: null, nearId: null, ry: startPos.ry || 0, curSpeed: 0, dayT: 0.2, sub: 0, lastTurn: null,
-      hoverAt: 0, stuckT: 0, snow: null,
+      hoverAt: 0, lastHoverLabel: null, stuckT: 0, snow: null,
     };
     S.current = state;
     playerPosRef.current = { x: startPos.x, z: startPos.z, ry: startPos.ry || 0 };
@@ -2099,11 +2687,12 @@ const CityViewport = ({
         }
         return;
       }
+      const pp = P.current;
+      if (state.lastHoverLabel) pp.onHoverPos?.(e.clientX, e.clientY);
       const now = performance.now();
       if (now - state.hoverAt < 90) return;
       state.hoverAt = now;
       const r = pick(e.clientX, e.clientY);
-      const pp = P.current;
       const tHover = I18N[pp.lang] || I18N.zh;
       let label = null;
       if (r?.kind === 'remote') {
@@ -2129,7 +2718,10 @@ const CityViewport = ({
         label = b ? `${b.icon} ${trEntity(b.id, pp.lang, b.name)} · ${trEntity(`${b.id}_desc`, pp.lang, b.desc)}` : null;
       }
       renderer.domElement.style.cursor = label ? 'pointer' : 'default';
-      pp.onHover(label ? { x: e.clientX, y: e.clientY, label } : null);
+      if (label !== state.lastHoverLabel) {
+        state.lastHoverLabel = label;
+        pp.onHover(label ? { x: e.clientX, y: e.clientY, label } : null);
+      }
     };
     const onPointerUp = (e) => {
       const d = down; down = null;
@@ -2176,6 +2768,7 @@ const CityViewport = ({
     // ---------------- 90秒三阶段昼夜光影循环 ----------------
     // 0s~50s 白昼黄金期 | 50s~75s 黄昏收尾期(晚霞橘粉+路灯亮起) | 75s~90s 星夜结算预警(梦幻星夜+巨幕脉冲边框)
     const cTop = new THREE.Color(), cHor = new THREE.Color(), tmpC = new THREE.Color();
+    const sunDirVec = new THREE.Vector3(), skySunVec = new THREE.Vector3(), nightDirVec = new THREE.Vector3(-0.4, 0.82, -0.3).normalize();
     const C = {
       dayTop: new THREE.Color('#257ce8'), dayHor: new THREE.Color('#ffe5bd'),
       duskTop: new THREE.Color('#7c4ddb'), duskHor: new THREE.Color('#ff8f70'),
@@ -2197,25 +2790,25 @@ const CityViewport = ({
       skyMat.uniforms.horizonColor.value.copy(cHor);
       skyMat.uniforms.groundColor.value.copy(cHor).multiplyScalar(0.84);
 
-      // 太阳高度：白昼高照 -> 黄昏落向地平线 -> 星夜落入地平线下
+      // 太阳高度：白昼高照 -> 黄昏落向地平线 -> 星夜落入地平线下（复用 Vector3，零临时分配）
       const sunProgress = clamp(e / PHASE_DUSK_END, 0, 1);
       const az = Math.PI * (0.14 + sunProgress * 0.78);
       const el = nightW > 0.5 ? -0.18 : lerp(0.52, 0.92, Math.sin(sunProgress * Math.PI * 0.65)) * (1 - toDusk * 0.78) + 0.04 * duskW;
-      const sunDir = new THREE.Vector3(Math.cos(az), Math.max(el, 0.06) * 1.1, 0.45).normalize();
-      skyMat.uniforms.sunDir.value.copy(new THREE.Vector3(Math.cos(az), el, 0.45).normalize());
+      sunDirVec.set(Math.cos(az), Math.max(el, 0.06) * 1.1, 0.45).normalize();
+      skySunVec.set(Math.cos(az), el, 0.45).normalize();
+      skyMat.uniforms.sunDir.value.copy(skySunVec);
       skyMat.uniforms.sunStrength.value = 1 - nightW;
 
       const isNight = nightW > 0.45;
-      const lightDir = isNight ? new THREE.Vector3(-0.4, 0.82, -0.3).normalize() : sunDir;
-      state.lightDir = lightDir;
+      state.lightDir = isNight ? nightDirVec : sunDirVec;
       sun.color.set('#fff8ed').lerp(tmpC.set('#ff9b6a'), duskW).lerp(tmpC.set('#a5b4fc'), nightW);
       sun.intensity = 2.8 * dayW + 1.45 * duskW + 0.52 * nightW;
       hemi.intensity = 0.70 * dayW + 0.48 * duskW + 0.30 * nightW;
       hemi.color.set('#e0f2fe').lerp(tmpC.set('#fbcfe8'), duskW * 0.65).lerp(tmpC.set('#818cf8'), nightW * 0.6);
       hemi.groundColor.set('#d6a88c');
       scene.fog.color.copy(cHor);
-      scene.fog.near = ev.snow ? 45 : 145;
-      scene.fog.far = ev.snow ? 260 : 540;
+      scene.fog.near = ev.snow ? 45 : 135;
+      scene.fog.far = ev.snow ? 260 : 520;
       if ('environmentIntensity' in scene) scene.environmentIntensity = 0.82 * dayW + 0.58 * duskW + 0.38 * nightW;
 
       // 路灯与窗户：黄昏收尾期(50s+)亮起，星夜更璀璨
@@ -2251,9 +2844,10 @@ const CityViewport = ({
         }
       }
 
-      const envBucket = Math.floor(e / 4);
-      if (state.lastEnvHour !== envBucket || state.lastEventId !== ev.eventId) {
-        state.lastEnvHour = envBucket; state.lastEventId = ev.eventId;
+      // IBL 环境反射仅在「白昼 / 黄昏 / 星夜」三阶段切换或世界事件变化时更新（每90秒仅3次，消除每4秒周期性掉帧）
+      const envPhase = e < PHASE_DAY_END ? 0 : e < PHASE_DUSK_END ? 1 : 2;
+      if (state.lastEnvPhase !== envPhase || state.lastEventId !== ev.eventId) {
+        state.lastEnvPhase = envPhase; state.lastEventId = ev.eventId;
         refreshEnv();
       }
     };
@@ -2261,6 +2855,9 @@ const CityViewport = ({
     // ---------------- 主循环 ----------------
     const clock = new THREE.Clock();
     const camPos = new THREE.Vector3();
+    const wantCamTarget = new THREE.Vector3();
+    const fallbackLightDir = new THREE.Vector3(0.5, 0.8, 0.3);
+    const npcLookup = {};
     let raf;
     const resolveCollision = (x, z, r = 0.38) => {
       for (const c of city.colliders) {
@@ -2355,12 +2952,59 @@ const CityViewport = ({
       vfx.update(dt, x, playerHolder.position.y, z, state.curSpeed > 0.5);
       clickMarker.material.opacity = Math.max(0, clickMarker.material.opacity - dt * 1.2);
 
-      // 旋转已买断地标屋顶的黄金钻石皇冠
+      // 旋转共创建筑与买断地标的动态装饰（皇冠宝石、咖啡杯招牌、星象仪、艺术雕塑）
       crownGroup.children.forEach((cg) => {
-        if (cg.userData?.gem) {
-          cg.userData.gem.rotation.y += dt * 1.4;
-        }
+        const sp = cg.userData?.spinners;
+        if (sp) sp.forEach((m, idx) => { m.rotation.y += dt * (idx === 0 ? 1.4 : -1.0); });
       });
+      plotGroup.children.forEach((pg) => {
+        const sp = pg.userData?.spinners;
+        if (sp) sp.forEach((m) => { m.rotation.y += dt * 1.1; });
+      });
+
+      // 新建 / 升级弹性生长动画 (backOut 0.42s)
+      for (let i = state.popAnims.length - 1; i >= 0; i--) {
+        const pa = state.popAnims[i];
+        pa.t += dt;
+        const p = clamp(pa.t / pa.dur, 0, 1);
+        const c1 = 1.70158, c3 = c1 + 1;
+        const eased = 1 + c3 * Math.pow(p - 1, 3) + c1 * Math.pow(p - 1, 2);
+        const s = lerp(pa.fromScale, 1, eased);
+        pa.obj.scale.set(Math.max(0.01, s), Math.max(0.01, s), Math.max(0.01, s));
+        if (p >= 1) {
+          pa.obj.scale.set(1, 1, 1);
+          state.popAnims.splice(i, 1);
+        }
+      }
+
+      // 升级庆贺粒子光环动画与自动释放
+      for (let i = state.bursts.length - 1; i >= 0; i--) {
+        const b = state.bursts[i];
+        b.t += dt;
+        const p = clamp(b.t / b.dur, 0, 1);
+        const rs = 0.6 + p * 1.65;
+        b.ring.scale.set(rs, rs, rs);
+        b.ring.material.opacity = (1 - p) * 0.85;
+        const arr = b.pts.geometry.attributes.position.array;
+        for (let k = 0; k < b.vel.length / 3; k++) {
+          b.vel[k * 3 + 1] -= 4.2 * dt;
+          arr[k * 3] += b.vel[k * 3] * dt;
+          arr[k * 3 + 1] += b.vel[k * 3 + 1] * dt;
+          arr[k * 3 + 2] += b.vel[k * 3 + 2] * dt;
+        }
+        b.pts.geometry.attributes.position.needsUpdate = true;
+        b.pts.material.opacity = 1 - p * p;
+        if (p >= 1) {
+          fxGroup.remove(b.ring);
+          fxGroup.remove(b.pts);
+          b.ring.geometry.dispose();
+          b.ring.material.dispose();
+          b.pts.geometry.dispose();
+          b.pts.material.map?.dispose();
+          b.pts.material.dispose();
+          state.bursts.splice(i, 1);
+        }
+      }
 
       // 入口检测
       let near = null;
@@ -2373,7 +3017,8 @@ const CityViewport = ({
         r.material.opacity = active ? 1 : 0.7;
       });
 
-      // 市民 AI
+      // 市民 AI（预先构建 NPC 索引表，避免循环内重复线性查找）
+      for (let i = 0; i < pp.npcs.length; i++) npcLookup[pp.npcs[i].id] = pp.npcs[i];
       agents.forEach((a) => {
         if (a.path.length === 0) {
           a.wait -= dt;
@@ -2404,7 +3049,7 @@ const CityViewport = ({
         if (a.named) {
           a.label.rotation.y = -a.ry;
           a.label.visible = dist < 30;
-          const npc = pp.npcs.find((n) => n.id === a.id);
+          const npc = npcLookup[a.id];
           a.bubble.visible = dist < 30 && !!npc?.contractOffer && pp.player.partnerId !== a.id;
           a.bubble.position.y = 2.7 + Math.sin(t * 3) * 0.05;
         }
@@ -2418,7 +3063,7 @@ const CityViewport = ({
         const fullSig = `${rp.sig}_${rp.drivingCarId || ''}_${rp.generation || 1}_${isReunion ? 'R' : ''}`;
         let r = remotes.get(rp.id);
         if (!r || r.sig !== fullSig) {
-          if (r) { scene.remove(r.holder); r.h.dispose(); }
+          if (r) { scene.remove(r.holder); disposeObject(r.holder); }
           const holder = new THREE.Group();
           const h = createHuman({ look: rp.look || { skinTone: SKIN_TONES[1], hairColor: HAIR_COLORS[0], hairStyle: 'short' }, skinId: rp.skinId, halo: rp.halo });
           if (rp.drivingCarId) {
@@ -2462,7 +3107,7 @@ const CityViewport = ({
         r.holder.rotation.y = r.ry;
         r.h.update(dt, r.driving ? 0 : Math.min(sp * 0.15, 9));
       });
-      remotes.forEach((r, id) => { if (!net[id]) { scene.remove(r.holder); r.h.dispose(); remotes.delete(id); } });
+      remotes.forEach((r, id) => { if (!net[id]) { scene.remove(r.holder); disposeObject(r.holder); remotes.delete(id); } });
 
       // 车流
       city.cars.forEach((c) => {
@@ -2489,8 +3134,9 @@ const CityViewport = ({
         snow.position.set(x, 0, z);
       }
 
-      // 镜头
-      state.camTarget.lerp(new THREE.Vector3(x, gy + 1.2, z), 1 - Math.exp(-dt * 6));
+      // 镜头（复用向量，零临时分配）
+      wantCamTarget.set(x, gy + 1.2, z);
+      state.camTarget.lerp(wantCamTarget, 1 - Math.exp(-dt * 6));
       const pitch = clamp(lerp(0.32, 0.95, (state.dist - 7) / 88) + state.pitchAdj, 0.12, 1.35);
       const hd = state.dist * Math.cos(pitch);
       camPos.set(state.camTarget.x + Math.sin(state.yaw) * hd, state.camTarget.y + state.dist * Math.sin(pitch), state.camTarget.z + Math.cos(state.yaw) * hd);
@@ -2498,10 +3144,12 @@ const CityViewport = ({
       camera.lookAt(state.camTarget);
       sky.position.copy(camera.position);
 
-      // 阴影跟随
-      const ld = state.lightDir || new THREE.Vector3(0.5, 0.8, 0.3);
-      sun.target.position.set(x, 0, z);
-      sun.position.set(x + ld.x * 150, ld.y * 150, z + ld.z * 150);
+      // 阴影跟随（按 2m 步长网格对齐，消除移动时阴影边缘亚像素闪烁抖动）
+      const ld = state.lightDir || fallbackLightDir;
+      const sx = Math.round(x * 0.5) * 2;
+      const sz = Math.round(z * 0.5) * 2;
+      sun.target.position.set(sx, 0, sz);
+      sun.position.set(sx + ld.x * 150, ld.y * 150, sz + ld.z * 150);
 
       renderer.render(scene, camera);
     };
@@ -2587,23 +3235,61 @@ const CityViewport = ({
     });
   }, [tombstones]);
 
-  // 共创城市地块重建
+  // 共创城市地块：增量单点更新（只更新变化的那一个地块，仅点赞只换头顶标签，新建/升级带弹性生长与粒子环）
   useEffect(() => {
     const st = S.current;
     if (!st) return;
     const g = st.plotGroup;
-    while (g.children.length) {
-      const c = g.children.pop();
-      c.traverse((o) => {
-        if (o.isMesh || o.isSprite) {
-          o.material?.map?.dispose?.();
-          o.material?.dispose?.();
-        }
-      });
-    }
+    const map = st.plotMap;
+    const animate = st.plotsReady;
+
     CITY_PLOTS.forEach((pd) => {
-      g.add(buildPlotStructure(pd, cityPlots?.[pd.id] || null, lang));
+      const built = cityPlots?.[pd.id] || null;
+      const meshSig = built ? `${built.projectId}|${built.level || 1}` : `empty|${lang}`;
+      const labelSig = built ? `${meshSig}|${built.ownerName || ''}|${built.likes || 0}|${lang}` : meshSig;
+      const prev = map.get(pd.id);
+
+      if (prev && prev.meshSig === meshSig) {
+        // 3D 结构未变（如仅点赞或切换语言），只替换头顶文字 Sprite，建筑模型零闪烁
+        if (prev.labelSig !== labelSig && built) {
+          const proj = PLOT_PROJECTS.find((p) => p.id === built.projectId) || PLOT_PROJECTS[0];
+          const lv = clamp(built.level || 1, 1, 3);
+          const oldSp = prev.group.userData.labelSprite;
+          if (oldSp) {
+            prev.group.remove(oldSp);
+            oldSp.material?.map?.dispose?.();
+            oldSp.material?.dispose?.();
+          }
+          const newSp = makeLabelSprite(makePlotLabelText(proj, lv, built, lang), { height: 0.4, bg: 'rgba(15,23,42,0.88)' });
+          newSp.position.set(0, prev.group.userData.labelY || 4.5, 0);
+          newSp.userData.plotId = pd.id;
+          prev.group.add(newSp);
+          prev.group.userData.labelSprite = newSp;
+          prev.labelSig = labelSig;
+        }
+        return;
+      }
+
+      const prevLv = prev?.level || 0;
+      const nextLv = built ? clamp(built.level || 1, 1, 3) : 0;
+      if (prev) {
+        g.remove(prev.group);
+        disposeObject(prev.group);
+        st.popAnims = st.popAnims.filter((a) => a.obj !== prev.group);
+      }
+      const nextGroup = buildPlotStructure(pd, built, lang);
+      g.add(nextGroup);
+      map.set(pd.id, { meshSig, labelSig, level: nextLv, group: nextGroup });
+
+      if (animate && built && nextLv >= prevLv) {
+        const fromScale = prevLv === 0 ? 0.04 : 0.76;
+        nextGroup.scale.setScalar(fromScale);
+        st.popAnims.push({ obj: nextGroup, t: 0, dur: 0.42, fromScale });
+        const proj = PLOT_PROJECTS.find((p) => p.id === built.projectId);
+        spawnUpgradeBurst(st.fxGroup, st.bursts, pd.pos[0], CITY.CURB, pd.pos[1], proj?.color || '#facc15', 2.6);
+      }
     });
+    st.plotsReady = true;
   }, [cityPlots, lang]);
 
   // 玩家当前驾驶的 3D 座驾模型同步
@@ -2612,11 +3298,7 @@ const CityViewport = ({
     if (!st) return;
     if (st.playerVehicle) {
       st.playerHolder.remove(st.playerVehicle);
-      st.playerVehicle.traverse((o) => {
-        if (o.isMesh) {
-          o.material?.dispose?.();
-        }
-      });
+      disposeObject(st.playerVehicle);
       st.playerVehicle = null;
     }
     if (drivingCarId) {
@@ -2628,26 +3310,45 @@ const CityViewport = ({
     }
   }, [drivingCarId]);
 
-  // 六大核心建筑买断后的 3D 黄金冠冕升级同步
+  // 六大核心建筑买断与升级：按单栋地标增量更新 + 升级弹性动画与黄金粒子光环
   useEffect(() => {
     const st = S.current;
     if (!st?.crownGroup) return;
     const g = st.crownGroup;
-    while (g.children.length) {
-      const c = g.children.pop();
-      c.traverse((o) => {
-        if (o.isMesh || o.isSprite) {
-          o.material?.map?.dispose?.();
-          o.material?.dispose?.();
-        }
-      });
-    }
+    const map = st.landmarkMap;
+    const animate = st.landmarksReady;
+
     BUILDINGS_LIST.forEach((def) => {
       const upg = buildingUpgrades?.[def.id];
-      if (upg && upg.level >= 1) {
-        g.add(buildLandmarkCrown(def, upg, lang));
+      const hasUpg = !!(upg && upg.level >= 1);
+      const nextLv = hasUpg ? clamp(upg.level || 1, 1, 3) : 0;
+      const sig = hasUpg ? `${nextLv}|${upg.ownerName || ''}|${lang}` : '';
+      const prev = map.get(def.id);
+
+      if ((prev?.sig || '') === sig) return;
+
+      const prevLv = prev?.level || 0;
+      if (prev?.group) {
+        g.remove(prev.group);
+        disposeObject(prev.group);
+        st.popAnims = st.popAnims.filter((a) => a.obj !== prev.group);
+      }
+      if (!hasUpg) {
+        map.delete(def.id);
+        return;
+      }
+      const nextGroup = buildLandmarkCrown(def, upg, lang);
+      g.add(nextGroup);
+      map.set(def.id, { sig, level: nextLv, group: nextGroup });
+
+      if (animate && nextLv > prevLv) {
+        const fromScale = prevLv === 0 ? 0.65 : 0.85;
+        nextGroup.scale.setScalar(fromScale);
+        st.popAnims.push({ obj: nextGroup, t: 0, dur: 0.45, fromScale });
+        spawnUpgradeBurst(st.fxGroup, st.bursts, def.door[0], CITY.CURB, def.door[1], '#facc15', 3.4);
       }
     });
+    st.landmarksReady = true;
   }, [buildingUpgrades, lang]);
 
   // 玩家头顶 3D 聊天气泡
@@ -2868,8 +3569,11 @@ const MiniMap = ({
 
   useEffect(() => {
     let raf;
-    const draw = () => {
+    let lastDraw = 0;
+    const draw = (now = 0) => {
       raf = requestAnimationFrame(draw);
+      if (now - lastDraw < 95) return; // 约 10 FPS 刷新小地图，大幅节省 2D Canvas 开销
+      lastDraw = now;
       const c = canvasRef.current;
       if (!c) return;
       const ctx = c.getContext('2d');
@@ -3258,11 +3962,16 @@ export default function App() {
   // 左侧常驻滚动动态（世界时事 + 房间公屏聊天 + 私聊互动；手机端默认收起防遮挡，本地+云端持久化历史记录）
   const [feedOpen, setFeedOpen] = useState(() => (typeof window !== 'undefined' ? window.innerWidth >= 1024 : true));
   const [feedUnread, setFeedUnread] = useState(0);
+  const [newsUnread, setNewsUnread] = useState(0);
+  const [feedTab, setFeedTab] = useState('chat'); // 'chat' 房间聊天+私信 | 'news' 世界时事+系统动态
+  const feedTabRef = useRef(feedTab);
+  feedTabRef.current = feedTab;
   const feedOpenRef = useRef(feedOpen);
   feedOpenRef.current = feedOpen;
   useEffect(() => {
-    if (feedOpen) setFeedUnread(0);
-  }, [feedOpen]);
+    if (feedOpen && feedTab === 'chat') setFeedUnread(0);
+    if (feedOpen && feedTab === 'news') setNewsUnread(0);
+  }, [feedOpen, feedTab]);
 
   const [feedInput, setFeedInput] = useState('');
   const [dmInput, setDmInput] = useState('');
@@ -3338,8 +4047,11 @@ export default function App() {
       if (prev.some((x) => x.id === entry.id)) return prev;
       return [...prev.slice(-39), entry];
     });
-    if (!feedOpenRef.current && (entry.kind === 'chat' || entry.kind === 'dm')) {
-      setFeedUnread((u) => Math.min(99, u + 1));
+    const isChat = entry.kind === 'chat' || entry.kind === 'dm';
+    const viewing = feedOpenRef.current && feedTabRef.current === (isChat ? 'chat' : 'news');
+    if (!viewing && !entry.self) {
+      if (isChat) setFeedUnread((u) => Math.min(99, u + 1));
+      else setNewsUnread((u) => Math.min(99, u + 1));
     }
     return entry;
   }, []);
@@ -3357,15 +4069,51 @@ export default function App() {
   const [selectedPlotId, setSelectedPlotId] = useState(null);
   const [selectedRemote, setSelectedRemote] = useState(null);
   const [drawer, setDrawer] = useState(null); // 'life' | 'map' | 'wardrobe' | 'garage' | 'online' | 'event' | null
-  const [hoverInfo, setHoverInfo] = useState(null);
+  // 悬停提示：文字变化才触发渲染，位置直接写 DOM（避免鼠标移动时整页高频重渲染）
+  const [hoverLabel, setHoverLabel] = useState(null);
+  const hoverElRef = useRef(null);
+  const handleHoverPos = useCallback((x, y) => {
+    const el = hoverElRef.current;
+    if (el) el.style.transform = `translate(${x + 14}px, ${y + 14}px)`;
+  }, []);
+  const handleHover = useCallback((info) => {
+    if (info) handleHoverPos(info.x, info.y);
+    setHoverLabel(info ? info.label : null);
+  }, [handleHoverPos]);
+  // 聊天列表：停在底部时自动跟随新消息，向上翻看历史时不打断
+  const feedListRef = useRef(null);
+  const feedAtBottomRef = useRef(true);
+  useEffect(() => {
+    const el = feedListRef.current;
+    if (el && feedAtBottomRef.current) el.scrollTop = el.scrollHeight;
+  }, [feedMessages]);
+  useEffect(() => {
+    feedAtBottomRef.current = true;
+    const el = feedListRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [feedTab, feedOpen]);
   const [toasts, setToasts] = useState([]);
 
   const pushToast = useCallback((text, tone = 'info') => {
-    const id = uid();
-    setToasts((prev) => [{ id, text, tone }, ...prev].slice(0, 3));
-    setTimeout(() => {
-      setToasts((prev) => prev.filter((x) => x.id !== id));
-    }, 3600);
+    // 同文本合并计数、最多 3 条，由统一定时器回收，避免刷屏
+    const life = tone === 'warn' || tone === 'bad' ? 4000 : 2600;
+    setToasts((prev) => {
+      const until = Date.now() + life;
+      const same = prev.find((x) => x.text === text);
+      if (same) return prev.map((x) => (x.id === same.id ? { ...x, count: (x.count || 1) + 1, until } : x));
+      return [{ id: uid(), text, tone, count: 1, until }, ...prev].slice(0, 3);
+    });
+  }, []);
+  useEffect(() => {
+    const iv = setInterval(() => {
+      setToasts((prev) => {
+        if (prev.length === 0) return prev;
+        const now = Date.now();
+        const next = prev.filter((x) => x.until > now);
+        return next.length === prev.length ? prev : next;
+      });
+    }, 300);
+    return () => clearInterval(iv);
   }, []);
 
   const sayBubble = useCallback((text, phraseId = '', toId = '', toName = '') => {
@@ -3380,6 +4128,7 @@ export default function App() {
     const msgId = uid();
     const entry = appendFeed({
       id: msgId,
+      self: true,
       kind: toId ? 'dm' : 'chat',
       sender: profile.name,
       flag: myFlag,
@@ -3475,10 +4224,16 @@ export default function App() {
   }, [activeEvent, worldYear, lang, t.yearUnit, appendFeed]);
 
   // 联网广播（多开浏览器标签页或公网同房间可实时同屏互动、私聊、前世重逢、飙车、买断地标）
+  // 性能关键：所有频繁变化的值（聊天、挥手、外观、语言…）通过 liveRef 实时读取，
+  // 连接只在「开关联网 / 切换房间」时重建，避免每发一句话就断线重连造成卡顿。
+  const liveRef = useRef(null);
+  liveRef.current = { profile, myFlag, soulAccount, player, currentAspiration, selfChat, selfPhraseId, waveNonce, lang, t, pushToast, appendFeed };
+  const peerSigRef = useRef('');
   useEffect(() => {
     if (!onlineEnabled) {
       netAdapterRef.current = null;
       remotePlayersRef.current = {};
+      peerSigRef.current = '';
       setRemotePeers({});
       return;
     }
@@ -3486,10 +4241,20 @@ export default function App() {
       roomName,
       selfIdRef.current,
       (peers) => {
+        // 位置数据只写入 ref（3D 场景每帧读取），仅当在线名单 / 公开资料变化时才触发界面重渲染
         remotePlayersRef.current = peers;
-        setRemotePeers(peers);
+        const sig = Object.values(peers)
+          .map((p) => `${p.id}|${p.name}|${p.age}|${p.generation}|${p.flag}|${p.aspiration}|${p.bio}|${p.drivingCarId || ''}`)
+          .sort()
+          .join(';');
+        if (sig !== peerSigRef.current) {
+          peerSigRef.current = sig;
+          setRemotePeers(peers);
+        }
       },
       (msg) => {
+        const L = liveRef.current;
+        const tt = L.t;
         if (msg.type === 'CLOCK_SYNC' && typeof msg.payload?.serverNow === 'number') {
           clockOffsetRef.current = msg.payload.serverNow - Date.now();
           const ck = getWorldClockState(Date.now(), clockOffsetRef.current);
@@ -3509,9 +4274,9 @@ export default function App() {
           } else {
             setCityPlots((prev) => ({ ...prev, [pid]: msg.payload.data }));
           }
+          // 他人的建造 / 买断通知只进入「动态」栏，不再弹 Toast 刷屏
           if (msg.payload.notice) {
-            pushToast(msg.payload.notice, 'good');
-            appendFeed({ kind: 'system', text: msg.payload.notice });
+            L.appendFeed({ kind: 'system', text: msg.payload.notice });
           }
         } else if (msg.type === 'SYNC_REQ') {
           const combined = { ...cityPlotsRef.current };
@@ -3535,8 +4300,8 @@ export default function App() {
         } else if (msg.type === 'CHAT_MSG' && msg.payload) {
           const pl = msg.payload;
           if (pl.toId && pl.toId !== selfIdRef.current) return;
-          const txt = resolveChatDisplay(pl.text, pl.phraseId, lang);
-          appendFeed({
+          const txt = resolveChatDisplay(pl.text, pl.phraseId, L.lang);
+          L.appendFeed({
             id: pl.msgId || uid(),
             kind: pl.toId ? 'dm' : 'chat',
             sender: pl.fromName,
@@ -3548,7 +4313,7 @@ export default function App() {
             phraseId: pl.phraseId || '',
           });
           if (pl.toId === selfIdRef.current) {
-            pushToast(`💌 ${pl.fromName} ${t.dmReceived}: “${txt}”`, 'good');
+            L.pushToast(`💌 ${pl.fromName} ${tt.dmReceived}: “${txt}”`, 'good');
           }
         } else if (msg.type === 'BOND' && msg.payload?.targetId === selfIdRef.current) {
           const fromId = msg.id;
@@ -3560,21 +4325,18 @@ export default function App() {
             },
           }));
           setPlayer((p) => ({ ...p, san: Math.min(p.maxSan, p.san + 10) }));
-          pushToast(`🤝 ${msg.payload.fromName} · ${t.partnerToast}`, 'good');
-          appendFeed({ kind: 'system', text: `🤝 ${msg.payload.fromName} ↔ ${profile.name}` });
+          L.pushToast(`🤝 ${msg.payload.fromName} · ${tt.partnerToast}`, 'good');
         } else if (msg.type === 'REUNION' && msg.payload?.targetId === selfIdRef.current) {
           setPlayer((p) => ({ ...p, cash: p.cash + 3800, san: Math.min(p.maxSan, p.san + 15) }));
           setSoulAccount((s) => ({ ...s, totalKarma: s.totalKarma + 15 }));
-          pushToast(`${msg.payload.fromName}: ${t.reunionToast}`, 'good');
-          appendFeed({ kind: 'system', text: `🔮 ${msg.payload.fromName} & ${profile.name} · ${t.reunionTag}` });
+          L.pushToast(`${msg.payload.fromName}: ${tt.reunionToast}`, 'good');
         } else if (msg.type === 'GIFT' && msg.payload?.targetId === selfIdRef.current) {
           const amt = msg.payload.amount || 1000;
           setPlayer((p) => ({ ...p, cash: p.cash + amt, san: Math.min(p.maxSan, p.san + 6) }));
-          pushToast(`🎁 ${t.toastGotGift}: ${msg.payload.fromName} (+¥${fmt(amt)})`, 'good');
-          appendFeed({ kind: 'system', text: `🎁 ${msg.payload.fromName} → ${profile.name} (+¥${fmt(amt)})` });
+          L.pushToast(`🎁 ${tt.toastGotGift}: ${msg.payload.fromName} (+¥${fmt(amt)})`, 'good');
         } else if (msg.type === 'GREET' && msg.payload?.targetId === selfIdRef.current) {
           setPlayer((p) => ({ ...p, san: Math.min(p.maxSan, p.san + 4) }));
-          pushToast(`👋 ${msg.payload.fromName} ${t.toastGotGreet}`, 'good');
+          L.pushToast(`👋 ${msg.payload.fromName} ${tt.toastGotGreet}`, 'good');
         }
       }
     );
@@ -3586,6 +4348,7 @@ export default function App() {
     const timer = setInterval(() => {
       const now = Date.now();
       const pos = playerPosRef.current;
+      const { profile, myFlag, soulAccount, player, currentAspiration, selfChat, selfPhraseId, waveNonce } = liveRef.current;
       const rx = Number(pos.x.toFixed(2));
       const rz = Number(pos.z.toFixed(2));
       const rry = Number((pos.ry || 0).toFixed(2));
@@ -3622,7 +4385,7 @@ export default function App() {
       netAdapterRef.current = null;
       adapter.disconnect();
     };
-  }, [onlineEnabled, roomName, profile, myFlag, soulAccount.equippedSkin, soulAccount.generation, player.age, player.traits, player.drivingCarId, currentAspiration.name, selfChat, selfPhraseId, waveNonce, lang, t.dmReceived, t.partnerToast, t.reunionToast, t.reunionTag, t.toastGotGift, t.toastGotGreet, pushToast, appendFeed]);
+  }, [onlineEnabled, roomName, mergeCloudRecentChats, packRecentPublicChats]);
 
   // 快捷键：E 进建筑，ESC 关闭弹窗，M 开地图
   useEffect(() => {
@@ -3725,7 +4488,6 @@ export default function App() {
       const ageApMod = nextAge < 35 ? 0 : nextAge < 55 ? -1 : -3;
       const nextMaxAp = Math.max(5, 10 + Math.floor(prev.stats.PHY / 25) + (prev.traits.includes('T04') ? 2 : 0) + ageApMod + activeEvent.turnDelta.ap);
       pushToast(`${nextAge}${t.ageUnit} · ${t.toastPassive} +¥${fmt(passive)} · ${t.toastRent} -¥${fmt(rentCost)}`);
-      appendFeed({ kind: 'system', text: `📅 ${nextAge}${t.ageUnit} · +¥${fmt(passive)} / -¥${fmt(rentCost)}` });
       return { ...prev, age: nextAge, hp: nextHp, san: nextSan, cash: nextCash, ap: nextMaxAp, maxAp: nextMaxAp };
     });
   }, [player.status, player.traits, player.portfolio, soulAccount.bondedPeers, activeEvent, hasPersonality, needsOnboarding, pushToast, appendFeed, t.toastKoi, t.ageUnit, t.toastPassive, t.toastRent]);
@@ -3941,7 +4703,6 @@ export default function App() {
     }));
     const cName = trEntity(cfg.id, lang, cfg.name);
     pushToast(`🎉 ${cfg.icon} ${cName} (${t.carDriving})`, 'good');
-    appendFeed({ kind: 'system', text: `🏎️ ${profile.name} → ${cfg.icon}${cName}` });
   };
 
   // 买断六大核心城市地标产权 & 升级黄金穹顶 (Lv.1 ~ Lv.3，全城实时可见)
@@ -3958,7 +4719,6 @@ export default function App() {
       const notice = `👑 ${profile.name} → ${def.icon}${bName} Lv.1`;
       netAdapterRef.current?.sendEvent('PLOT_UPDATE', { plotId: `bld_${buildingId}`, data, notice });
       pushToast(t.landmarkBoughtToast, 'good');
-      appendFeed({ kind: 'system', text: notice });
       return;
     }
     // 已买断时可继续升级或更高价竞购接盘 (1.25x)
@@ -3972,7 +4732,6 @@ export default function App() {
       const notice = `🏛️ ${profile.name} ⬆️ ${def.icon}${bName} Lv.${data.level}`;
       netAdapterRef.current?.sendEvent('PLOT_UPDATE', { plotId: `bld_${buildingId}`, data, notice });
       pushToast(`${t.landmarkUpgradedToast} (Lv.${data.level})`, 'good');
-      appendFeed({ kind: 'system', text: notice });
     } else {
       const takeoverCost = Math.floor(def.buyoutPrice * (1 + cur.level * 0.35));
       if (player.cash < takeoverCost) return pushToast(`${t.toastNeedCash} (¥${fmt(takeoverCost)})`, 'warn');
@@ -3982,7 +4741,6 @@ export default function App() {
       const notice = `👑 ${profile.name} → ${def.icon}${bName} Lv.${cur.level}`;
       netAdapterRef.current?.sendEvent('PLOT_UPDATE', { plotId: `bld_${buildingId}`, data, notice });
       pushToast(t.landmarkBoughtToast, 'good');
-      appendFeed({ kind: 'system', text: notice });
     }
   };
 
@@ -4084,7 +4842,6 @@ export default function App() {
     });
     const notice = `🌀 ${profile.name} (${t.genPrefix}${nextGenNum}${t.genSuffix}) ${t.toastRebirth}`;
     pushToast(notice, 'good');
-    appendFeed({ kind: 'system', text: notice });
   };
 
   // ---------------- 共创城市建造 & 联网玩家互动 ----------------
@@ -4208,7 +4965,6 @@ export default function App() {
     setPlayer((p) => ({ ...p, cash: p.cash + 3800, san: Math.min(p.maxSan, p.san + 15) }));
     netAdapterRef.current?.sendEvent('REUNION', { targetId: rp.id, fromName: profile.name });
     pushToast(t.reunionToast, 'good');
-    appendFeed({ kind: 'system', text: `🔮 ${profile.name} & ${rp.name} · ${t.reunionTag}` });
   };
 
   // 90秒倒计时格式化 (MM:SS) 与三阶段显示
@@ -4262,23 +5018,25 @@ export default function App() {
         onSelectPlot={(id) => setSelectedPlotId(id)}
         onSelectRemote={(rp) => setSelectedRemote(rp)}
         onNearBuilding={(id) => setNearbyBuilding(id)}
-        onHover={setHoverInfo}
+        onHover={handleHover}
+        onHoverPos={handleHoverPos}
       />
 
-      {/* 悬停轻提示 */}
-      {hoverInfo && !uiBlocked && (
-        <div
-          className="fixed z-30 pointer-events-none px-2.5 py-1 rounded-lg bg-slate-950/85 text-xs text-white border border-white/15 shadow-lg whitespace-nowrap"
-          style={{ left: hoverInfo.x + 14, top: hoverInfo.y + 14 }}
-        >
-          {hoverInfo.label}
-        </div>
-      )}
+      {/* 悬停轻提示（位置由 DOM 直接驱动） */}
+      <div
+        ref={hoverElRef}
+        className={`fixed left-0 top-0 z-30 pointer-events-none px-2.5 py-1 rounded-lg bg-slate-950/85 text-xs text-white border border-white/15 shadow-lg whitespace-nowrap ${hoverLabel && !uiBlocked ? '' : 'hidden'}`}
+      >
+        {hoverLabel}
+      </div>
 
-      {/* ==================== 顶部自适应 HUD（手机端双排零重叠 / 桌面端左中右三栏） ==================== */}
+      {/* ==================== 顶部自适应 HUD（仅保留时钟、时事胶囊与右上角快捷菜单，与聊天区彻底分离） ==================== */}
       <div className="fixed top-2.5 inset-x-2.5 sm:top-4 sm:inset-x-4 z-20 pointer-events-none flex flex-col gap-1.5 lg:flex-row lg:items-start lg:justify-between">
+        {/* 桌面端左侧平衡占位，确保时钟严格居中且不挡视线 */}
+        <div className="hidden lg:block lg:w-52 shrink-0" />
+
         {/* 全服同步 90s 三阶段时钟 & 时事胶囊（手机第 1 排 / 桌面居中） */}
-        <div className="order-1 lg:order-2 flex items-center justify-between lg:justify-center gap-1.5 sm:gap-2 min-w-0">
+        <div className="flex items-center justify-between lg:justify-center gap-1.5 sm:gap-2 min-w-0">
           <div className={`pointer-events-auto shrink-0 relative overflow-hidden flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3.5 py-1.5 sm:py-2 rounded-full bg-slate-900/85 backdrop-blur-md border shadow-lg text-[11px] sm:text-xs whitespace-nowrap ${isTradeLocked ? 'border-rose-400/70 shadow-rose-500/20' : 'border-white/15'}`}>
             <span className="font-mono font-semibold text-white whitespace-nowrap">{worldYear}{t.yearUnit}</span>
             <span className={`px-1.5 sm:px-2 py-0.5 rounded-full border text-[10px] sm:text-[11px] font-medium flex items-center gap-1 whitespace-nowrap shrink-0 ${phaseMeta.pill}`}>
@@ -4331,40 +5089,173 @@ export default function App() {
           </button>
         </div>
 
-        {/* 手机第 2 排（左聊天开关 + 右快捷图标）/ 桌面拆分为左右两栏 */}
-        <div className="order-2 flex items-center justify-between gap-1.5 lg:contents">
-          {/* 左侧：世界时事与房间实时滚动聊天框 */}
-          <div className="relative pointer-events-auto min-w-0 lg:order-1">
-            {/* 折叠胶囊按钮（手机端常驻作开关；桌面端仅在收起时显示） */}
+        {/* 右上角：语言切换 + 车库 + 4个极简图标入口 */}
+        <div className="pointer-events-auto flex items-center justify-end gap-1 sm:gap-2 shrink-0">
+          <button
+            onClick={() => {
+              const idx = LANGUAGES.findIndex((l) => l.code === lang);
+              setLang(LANGUAGES[(idx + 1) % LANGUAGES.length].code);
+            }}
+            className="w-8 h-8 sm:w-auto sm:h-auto sm:px-2.5 sm:py-2 rounded-full bg-slate-900/80 hover:bg-slate-900/95 backdrop-blur-md border border-white/15 shadow-lg text-xs font-medium text-slate-100 transition cursor-pointer flex items-center justify-center whitespace-nowrap"
+            title="切换界面语言 / Switch Language"
+          >
+            <span>{myFlag}</span>
+            <span className="hidden sm:inline ml-1">{LANGUAGES.find((l) => l.code === lang)?.label}</span>
+          </button>
+          <button
+            onClick={() => setDrawer((d) => (d === 'garage' ? null : 'garage'))}
+            title={t.garageBtn}
+            className={`w-8 h-8 sm:w-auto sm:h-auto sm:px-3 sm:py-2 rounded-full backdrop-blur-md border shadow-lg text-xs font-semibold transition cursor-pointer flex items-center justify-center ${
+              drawer === 'garage'
+                ? 'bg-amber-400 text-slate-950 border-amber-300'
+                : player.drivingCarId
+                ? 'bg-emerald-500/25 text-emerald-200 border-emerald-400/40 hover:bg-emerald-500/35'
+                : 'bg-slate-900/80 hover:bg-slate-900/95 text-slate-200 border-white/15'
+            }`}
+          >
+            <span>{player.drivingCarId ? (VEHICLES_CONFIG.find((c) => c.id === player.drivingCarId)?.icon || '🚗') : '🚗'}</span>
+          </button>
+          {[
+            { id: 'life', icon: IconUser, label: t.life },
+            { id: 'map', icon: IconMap, label: `${t.map} (M)` },
+            { id: 'wardrobe', icon: IconShirt, label: t.wardrobe },
+            { id: 'online', icon: IconGlobe, label: `${t.online} (${peerList.length + 1})`, badge: peerList.length > 0 ? peerList.length + 1 : null },
+          ].map(({ id, icon: Ic, label, badge }) => (
             <button
-              onClick={() => setFeedOpen((o) => !o)}
-              className={`${feedOpen ? 'flex lg:hidden' : 'flex'} max-w-full px-2.5 sm:px-3.5 py-1.5 sm:py-2 rounded-full bg-slate-900/85 hover:bg-slate-900/95 backdrop-blur-md border border-white/15 shadow-lg text-[11px] sm:text-xs font-medium text-slate-100 cursor-pointer items-center gap-1.5 whitespace-nowrap`}
+              key={id}
+              onClick={() => setDrawer((d) => (d === id ? null : id))}
+              title={label}
+              className={`relative w-8 h-8 sm:w-9 sm:h-9 rounded-full backdrop-blur-md border shadow-lg transition cursor-pointer flex items-center justify-center ${
+                drawer === id
+                  ? 'bg-sky-500 text-slate-950 border-sky-300'
+                  : 'bg-slate-900/80 hover:bg-slate-900/95 text-slate-200 border-white/15'
+              }`}
             >
-              <span className="truncate">{t.feedExpand}</span>
-              <span className="px-1.5 py-0.2 rounded-full bg-emerald-500/25 text-emerald-300 text-[10px] font-mono shrink-0">{peerList.length + 1}</span>
-              {feedUnread > 0 && (
-                <span className="px-1.5 rounded-full bg-rose-500 text-white text-[10px] font-bold shrink-0">{feedUnread}</span>
+              <Ic className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
+              {badge && (
+                <span className="absolute -top-1 -right-1 min-w-[15px] h-3.5 px-1 rounded-full bg-emerald-500 text-[9px] font-bold text-slate-950 flex items-center justify-center">
+                  {badge}
+                </span>
               )}
             </button>
+          ))}
+        </div>
+      </div>
 
-            {feedOpen && (
-              <div className="absolute top-full left-0 mt-1.5 z-30 w-[min(300px,calc(100vw-20px))] lg:static lg:mt-0 lg:w-[268px] rounded-2xl bg-slate-900/88 lg:bg-slate-900/78 backdrop-blur-md border border-white/15 shadow-2xl overflow-hidden flex flex-col">
-                <div className="px-3 py-2 border-b border-white/10 flex items-center justify-between text-[11px]">
-                  <div className="flex items-center gap-1.5 font-semibold text-slate-200 truncate">
-                    <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shrink-0" />
-                    <span className="truncate">{t.feedTitle}</span>
-                  </div>
+      {/* ==================== 顶部专属：自动消失的轻量提示区 (Toast · 合并计数 · 绝不与左下聊天重叠) ==================== */}
+      <div className="fixed top-[84px] lg:top-16 left-1/2 -translate-x-1/2 z-30 flex flex-col items-center gap-1.5 pointer-events-none w-[90vw] max-w-md">
+        {toasts.map((toast, idx) => (
+          <div
+            key={toast.id}
+            className={`dc-toast-enter ${idx >= 2 ? 'hidden sm:flex' : 'flex'} items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-medium backdrop-blur-md border shadow-lg max-w-full ${
+              toast.tone === 'good'
+                ? 'bg-emerald-950/88 border-emerald-400/45 text-emerald-200'
+                : toast.tone === 'warn'
+                ? 'bg-amber-950/88 border-amber-400/45 text-amber-200'
+                : toast.tone === 'bad'
+                ? 'bg-rose-950/88 border-rose-400/45 text-rose-200'
+                : 'bg-slate-900/88 border-white/15 text-slate-100'
+            }`}
+          >
+            <span className="truncate">{toast.text}</span>
+            {toast.count > 1 && (
+              <span className="px-1.5 py-0.2 rounded-full bg-white/20 text-[10px] font-mono font-bold shrink-0">
+                ×{toast.count}
+              </span>
+            )}
+          </div>
+        ))}
+      </div>
+
+      {/* ==================== 屏幕中下方：建筑门口互动提示（避开左下聊天区与右下小地图） ==================== */}
+      {currentNearObj && !uiBlocked && (
+        <button
+          onClick={() => setActiveBuilding(currentNearObj.id)}
+          className="fixed bottom-40 sm:bottom-8 left-1/2 -translate-x-1/2 z-20 flex items-center gap-2 px-4 sm:px-5 py-2 sm:py-2.5 rounded-full bg-slate-900/90 hover:bg-slate-800 backdrop-blur-md border border-white/25 shadow-2xl text-xs sm:text-sm font-medium text-white transition cursor-pointer whitespace-nowrap max-w-[90vw]"
+        >
+          <span>{currentNearObj.icon}</span>
+          <span className="truncate">{t.enter} {trEntity(currentNearObj.id, lang, currentNearObj.name)}</span>
+          <kbd className="hidden sm:inline px-1.5 py-0.5 rounded bg-white/15 text-[11px] font-mono">E</kbd>
+        </button>
+      )}
+
+      {/* ==================== 左下角：独立聊天/动态分区面板（上） + 模拟人生市民卡（下） ==================== */}
+      <div className="fixed bottom-2.5 left-2.5 sm:bottom-4 sm:left-4 z-20 flex flex-col items-start gap-2 pointer-events-none">
+        {/* 上层：聊天 / 动态双标签面板（固定在市民卡正上方，高度恒定，不遮挡顶部 Toast） */}
+        <div className="pointer-events-auto">
+          {!feedOpen ? (
+            <button
+              onClick={() => setFeedOpen(true)}
+              className="px-3 py-1.5 rounded-full bg-slate-900/88 hover:bg-slate-900/95 backdrop-blur-md border border-white/15 shadow-lg text-[11px] sm:text-xs font-medium text-slate-100 cursor-pointer flex items-center gap-1.5 whitespace-nowrap"
+            >
+              <span>{t.feedExpand}</span>
+              <span className="px-1.5 py-0.2 rounded-full bg-emerald-500/25 text-emerald-300 text-[10px] font-mono">{peerList.length + 1}</span>
+              {feedUnread > 0 ? (
+                <span className="px-1.5 rounded-full bg-rose-500 text-white text-[10px] font-bold">{feedUnread}</span>
+              ) : newsUnread > 0 ? (
+                <span className="w-2 h-2 rounded-full bg-amber-400" />
+              ) : null}
+            </button>
+          ) : (
+            <div className="w-[min(296px,calc(100vw-20px))] sm:w-[272px] rounded-2xl bg-slate-900/88 sm:bg-slate-900/80 backdrop-blur-md border border-white/15 shadow-2xl overflow-hidden flex flex-col">
+              {/* 标签切换栏：聊天（公屏+私信） / 动态（时事+系统建设） */}
+              <div className="px-2.5 py-1.5 border-b border-white/10 flex items-center justify-between gap-1 text-[11px]">
+                <div className="flex items-center gap-1">
+                  <button
+                    onClick={() => { setFeedTab('chat'); setFeedUnread(0); }}
+                    className={`px-2 py-0.5 rounded-lg font-semibold transition cursor-pointer flex items-center gap-1 ${
+                      feedTab === 'chat' ? 'bg-sky-500/25 text-sky-200 border border-sky-400/40' : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    <span>{t.tabChat || '💬 聊天'}</span>
+                    {feedUnread > 0 && (
+                      <span className="px-1 rounded-full bg-rose-500 text-white text-[9px] font-bold leading-tight">{feedUnread}</span>
+                    )}
+                  </button>
+                  <button
+                    onClick={() => { setFeedTab('news'); setNewsUnread(0); }}
+                    className={`px-2 py-0.5 rounded-lg font-semibold transition cursor-pointer flex items-center gap-1 ${
+                      feedTab === 'news' ? 'bg-amber-500/25 text-amber-200 border border-amber-400/40' : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    <span>{t.tabNews || '📰 动态'}</span>
+                    {newsUnread > 0 && (
+                      <span className="px-1 rounded-full bg-amber-400 text-slate-950 text-[9px] font-bold leading-tight">{newsUnread}</span>
+                    )}
+                  </button>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <span className="px-1.5 py-0.2 rounded-full bg-emerald-500/20 text-emerald-300 text-[10px] font-mono">{peerList.length + 1}</span>
                   <button
                     onClick={() => setFeedOpen(false)}
-                    className="text-slate-300 hover:text-white text-[10px] px-2 py-0.5 rounded bg-white/10 cursor-pointer shrink-0"
+                    className="text-slate-300 hover:text-white text-[10px] px-2 py-0.5 rounded bg-white/10 cursor-pointer"
                   >
                     {t.feedCollapse}
                   </button>
                 </div>
+              </div>
 
-                {/* 滚动消息列表（历史记录持久保留 + 最新世界时事 + 房间公屏 + 私信） */}
-                <div className="max-h-40 sm:max-h-44 overflow-y-auto px-3 py-2 space-y-1.5 text-[11px]">
-                  {feedMessages.slice(-24).map((m) => (
+              {/* 固定高度消息列表（停在底部自动滚到底；上翻历史不强制拉回） */}
+              <div
+                ref={feedListRef}
+                onScroll={(e) => {
+                  const el = e.currentTarget;
+                  feedAtBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
+                }}
+                className="h-32 sm:h-36 overflow-y-auto px-3 py-2 space-y-1.5 text-[11px]"
+              >
+                {(() => {
+                  const filtered = feedMessages
+                    .filter((m) => (feedTab === 'chat' ? (m.kind === 'chat' || m.kind === 'dm') : (m.kind === 'event' || m.kind === 'system')))
+                    .slice(-30);
+                  if (filtered.length === 0) {
+                    return (
+                      <div className="h-full flex items-center justify-center text-[11px] text-slate-500 text-center px-2">
+                        {feedTab === 'chat' ? (t.emptyChat || '还没有聊天，发句问候吧～') : (t.emptyNews || '暂无街区动态')}
+                      </div>
+                    );
+                  }
+                  return filtered.map((m) => (
                     <div key={m.id} className="leading-snug break-words">
                       {m.kind === 'event' ? (
                         <div className="px-2 py-1 rounded-lg bg-amber-500/15 border border-amber-400/30 text-amber-200 font-medium">
@@ -4377,7 +5268,10 @@ export default function App() {
                           <span>: {m.text}</span>
                         </div>
                       ) : m.kind === 'system' ? (
-                        <div className="text-emerald-300/90 text-[10px]">{m.text}</div>
+                        <div className="px-2 py-0.5 rounded bg-white/5 text-emerald-300/90 text-[10px]">
+                          {m.time && m.time !== 'LIVE' ? <span className="text-slate-500 mr-1">{m.time}</span> : null}
+                          <span>{m.text}</span>
+                        </div>
                       ) : (
                         <div className="text-slate-200">
                           <span className="text-sky-300 font-semibold">{m.flag || '🌐'}{m.sender}{m.gen > 1 ? `(G${m.gen})` : ''}</span>
@@ -4387,10 +5281,12 @@ export default function App() {
                         </div>
                       )}
                     </div>
-                  ))}
-                </div>
+                  ));
+                })()}
+              </div>
 
-                {/* 快捷表情一句话 + 输入框直发 */}
+              {/* 聊天标签下显示快捷发言与输入框 */}
+              {feedTab === 'chat' && (
                 <div className="px-2.5 pt-1 pb-2 border-t border-white/10 space-y-1.5 bg-slate-950/45">
                   <div className="flex gap-1 overflow-x-auto no-scrollbar">
                     {Object.entries(QUICK_PHRASES).slice(0, 4).map(([pid, map]) => (
@@ -4429,99 +5325,13 @@ export default function App() {
                     </button>
                   </div>
                 </div>
-              </div>
-            )}
-          </div>
-
-          {/* 右上角：语言切换 + 车库 + 4个极简图标入口 */}
-          <div className="pointer-events-auto lg:order-3 flex items-center gap-1 sm:gap-2 shrink-0">
-            <button
-              onClick={() => {
-                const idx = LANGUAGES.findIndex((l) => l.code === lang);
-                setLang(LANGUAGES[(idx + 1) % LANGUAGES.length].code);
-              }}
-              className="w-8 h-8 sm:w-auto sm:h-auto sm:px-2.5 sm:py-2 rounded-full bg-slate-900/80 hover:bg-slate-900/95 backdrop-blur-md border border-white/15 shadow-lg text-xs font-medium text-slate-100 transition cursor-pointer flex items-center justify-center whitespace-nowrap"
-              title="切换界面语言 / Switch Language"
-            >
-              <span>{myFlag}</span>
-              <span className="hidden sm:inline ml-1">{LANGUAGES.find((l) => l.code === lang)?.label}</span>
-            </button>
-            <button
-              onClick={() => setDrawer((d) => (d === 'garage' ? null : 'garage'))}
-              title={t.garageBtn}
-              className={`w-8 h-8 sm:w-auto sm:h-auto sm:px-3 sm:py-2 rounded-full backdrop-blur-md border shadow-lg text-xs font-semibold transition cursor-pointer flex items-center justify-center ${
-                drawer === 'garage'
-                  ? 'bg-amber-400 text-slate-950 border-amber-300'
-                  : player.drivingCarId
-                  ? 'bg-emerald-500/25 text-emerald-200 border-emerald-400/40 hover:bg-emerald-500/35'
-                  : 'bg-slate-900/80 hover:bg-slate-900/95 text-slate-200 border-white/15'
-              }`}
-            >
-              <span>{player.drivingCarId ? (VEHICLES_CONFIG.find((c) => c.id === player.drivingCarId)?.icon || '🚗') : '🚗'}</span>
-            </button>
-            {[
-              { id: 'life', icon: IconUser, label: t.life },
-              { id: 'map', icon: IconMap, label: `${t.map} (M)` },
-              { id: 'wardrobe', icon: IconShirt, label: t.wardrobe },
-              { id: 'online', icon: IconGlobe, label: `${t.online} (${peerList.length + 1})`, badge: peerList.length > 0 ? peerList.length + 1 : null },
-            ].map(({ id, icon: Ic, label, badge }) => (
-              <button
-                key={id}
-                onClick={() => setDrawer((d) => (d === id ? null : id))}
-                title={label}
-                className={`relative w-8 h-8 sm:w-9 sm:h-9 rounded-full backdrop-blur-md border shadow-lg transition cursor-pointer flex items-center justify-center ${
-                  drawer === id
-                    ? 'bg-sky-500 text-slate-950 border-sky-300'
-                    : 'bg-slate-900/80 hover:bg-slate-900/95 text-slate-200 border-white/15'
-                }`}
-              >
-                <Ic className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
-                {badge && (
-                  <span className="absolute -top-1 -right-1 min-w-[15px] h-3.5 px-1 rounded-full bg-emerald-500 text-[9px] font-bold text-slate-950 flex items-center justify-center">
-                    {badge}
-                  </span>
-                )}
-              </button>
-            ))}
-          </div>
+              )}
+            </div>
+          )}
         </div>
-      </div>
 
-      {/* ==================== 自动消失的轻量提示 (Toast) ==================== */}
-      <div className="fixed top-24 lg:top-16 left-1/2 -translate-x-1/2 z-30 flex flex-col items-center gap-1.5 pointer-events-none w-[90vw] max-w-md">
-        {toasts.map((toast) => (
-          <div
-            key={toast.id}
-            className={`px-3.5 py-1.5 rounded-full text-xs font-medium backdrop-blur-md border shadow-lg text-center max-w-full truncate ${
-              toast.tone === 'good'
-                ? 'bg-emerald-950/85 border-emerald-400/40 text-emerald-200'
-                : toast.tone === 'warn'
-                ? 'bg-amber-950/85 border-amber-400/40 text-amber-200'
-                : toast.tone === 'bad'
-                ? 'bg-rose-950/85 border-rose-400/40 text-rose-200'
-                : 'bg-slate-900/85 border-white/15 text-slate-100'
-            }`}
-          >
-            {toast.text}
-          </div>
-        ))}
-      </div>
-
-      {/* ==================== 建筑门口互动提示 ==================== */}
-      {currentNearObj && !uiBlocked && (
-        <button
-          onClick={() => setActiveBuilding(currentNearObj.id)}
-          className="fixed bottom-36 sm:bottom-24 left-1/2 -translate-x-1/2 z-20 flex items-center gap-2 px-4 sm:px-5 py-2 sm:py-2.5 rounded-full bg-slate-900/90 hover:bg-slate-800 backdrop-blur-md border border-white/25 shadow-2xl text-xs sm:text-sm font-medium text-white transition cursor-pointer whitespace-nowrap max-w-[90vw]"
-        >
-          <span>{currentNearObj.icon}</span>
-          <span className="truncate">{t.enter} {trEntity(currentNearObj.id, lang, currentNearObj.name)}</span>
-          <kbd className="hidden sm:inline px-1.5 py-0.5 rounded bg-white/15 text-[11px] font-mono">E</kbd>
-        </button>
-      )}
-
-      {/* ==================== 左下角：模拟人生式极简市民卡（手机紧凑零重叠 + 一键上下车切换） ==================== */}
-      <div className="fixed bottom-2.5 left-2.5 sm:bottom-4 sm:left-4 z-20 pointer-events-auto">
-        <div className="w-[calc(100vw-116px)] max-w-[238px] sm:w-[272px] sm:max-w-none rounded-2xl sm:rounded-3xl bg-slate-900/82 backdrop-blur-md border border-white/15 shadow-2xl p-2.5 sm:p-3.5">
+        {/* 下层：模拟人生式极简市民卡 */}
+        <div className="pointer-events-auto w-[calc(100vw-116px)] max-w-[238px] sm:w-[272px] sm:max-w-none rounded-2xl sm:rounded-3xl bg-slate-900/82 backdrop-blur-md border border-white/15 shadow-2xl p-2.5 sm:p-3.5">
           <div className="flex items-center justify-between gap-1.5">
             <button
               onClick={() => setDrawer('life')}
